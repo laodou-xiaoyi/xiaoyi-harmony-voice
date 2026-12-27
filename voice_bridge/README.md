@@ -21,6 +21,7 @@
 | ChatGPT / Codex 桌面端 | `uia` + ProseMirror 焦点 + 专用提取器 | 已验证 |
 | Qoder CN | `uia` + 回合配对提取器 | 已实测 |
 | 微信 | `uia` 仅精确写入，不自动回车 | 已实测 |
+| Word / WPS / 文本编辑器 / 表格单元格 | 通用 `uia` 可编辑框 | 已实测 Notepad；只写入，不自动回车，不读取回复 |
 
 其他网页 AI 可在 `profiles.local.json` 补充规则；未验证的网页配置默认禁止自动发送。
 
