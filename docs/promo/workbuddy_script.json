@@ -1,123 +1,122 @@
 {
-  "title": "只留两个功能的鸿蒙应用：AI 语音助手 + USB 音响",
-  "tagline": "一个应用只留两个核心功能：让手机开口说话，也能当电脑的麦克风和喇叭。",
+  "title": "一部手机，做AI的眼睛耳朵嘴巴，也做电脑的麦克风和音箱",
+  "tagline": "手机就是AI的眼睛、耳朵、嘴巴，也是电脑的麦克风和音箱——一根USB线，全搞定。",
   "scenes": [
     {
-      "start": 0,
-      "duration": 5,
-      "on_screen": "只留两个核心功能",
-      "voiceover": "手机就做两件事：AI 语音助手，和 USB 音响。别的都砍掉。",
-      "visual": "手机竖屏特写，顶部两个按钮“AI 语音助手 / USB 音响”依次被手指点击，按钮高亮；背景是深色科技感桌面，镜头轻微推近。"
+      "slot": "horizon",
+      "on_screen": "AI的眼睛、耳朵、嘴巴",
+      "voiceover": "没有麦克风，没有音响？一部手机就够。它做AI的眼睛、耳朵和嘴巴，也做电脑的麦克风和音箱。",
+      "visual": "手机特写，顶部“AI语音助手/USB音响”两个按钮切换。屏幕依次点亮眼睛、耳朵、嘴巴三个图标，最后USB线插入电脑，画面定格在手机与电脑相连。"
     },
     {
-      "start": 5,
-      "duration": 6,
-      "on_screen": "逸穹工作室 开源项目",
-      "voiceover": "这是逸穹工作室的开源项目，作者老豆和小逸，一套安卓和鸿蒙都能跑的应用。",
-      "visual": "项目名与 GitHub 仓库页快速划过，叠字幕“逸穹工作室 Elyrium / 老豆 · 小逸”；随后切到手机桌面图标被点开。"
+      "slot": "ears",
+      "on_screen": "手机当耳朵，离线识别",
+      "voiceover": "先看耳朵。你对着手机说话，本地语音识别把文字送进电脑端AI，离线也能用，不靠云端听写。",
+      "visual": "手机麦克风收音动效，声波变成文字流沿USB线进入电脑屏幕。角落标注“本地识别·离线”。"
     },
     {
-      "start": 11,
-      "duration": 6,
-      "on_screen": "本地识别 系统朗读",
-      "voiceover": "语音助手全程在手机本地做语音识别和系统朗读，说一句，它就能回应一句。",
-      "visual": "手机麦克风波形随说话跳动，屏幕出现识别出的文字并逐字上屏，接着系统朗读时出现声波图标；画面不出现任何云端字样。"
+      "slot": "mouth",
+      "on_screen": "电脑的回答，手机来读",
+      "voiceover": "再看嘴巴。电脑端AI一回复，内容传回手机，由手机系统直接朗读出来。",
+      "visual": "电脑屏幕AI回复文字，文字流原路返回手机，手机扬声器发出声波动画，系统朗读界面高亮。"
     },
     {
-      "start": 17,
-      "duration": 6,
-      "on_screen": "一个语音桥 连多个AI",
-      "voiceover": "电脑端一个独立语音桥，转发给 WorkBuddy、DeepSeek、豆包，回复再传回手机朗读。",
-      "visual": "分屏：左边手机说话，中间一条“语音桥”光带穿过，右边桌面端窗口依次亮起 WorkBuddy、DeepSeek、豆包图标，回复文字沿光带回流到手机。"
+      "slot": "eyes",
+      "on_screen": "拍这张，直接送进AI",
+      "voiceover": "对准目标，点拍这张，照片通过USB直接送进电脑端AI，当场看图回答。安卓真机已验证。",
+      "visual": "第一重点。手机对准桌上物体，手指点“拍这张”，快门声响起，照片沿USB线飞进电脑AI对话框，AI立刻识别并回答。屏幕大字叠加“拍这张”“直接送进AI”，节奏加快。"
     },
     {
-      "start": 23,
-      "duration": 6,
-      "on_screen": "手机当电脑听写输入",
-      "voiceover": "手机还能当电脑听写输入，说的话直接写进 Word、WPS、记事本和表格单元格。",
-      "visual": "手机说话，电脑屏幕上的 Word 文档光标跟随输入；快速切换 WPS、记事本、表格单元格三个可编辑框，文字实时落下。"
+      "slot": "files",
+      "on_screen": "选文件发给AI",
+      "voiceover": "手机里的照片和文件，从选文件入口直接发给AI，不用先拷到电脑。目前真机验证的是豆包拍照图片通道。",
+      "visual": "第二重点。手机相册与文件列表，点“选文件发给AI”，文件沿USB线传到电脑端豆包。标注“已真机验证：豆包拍照图片通道”。"
     },
     {
-      "start": 29,
-      "duration": 6,
-      "on_screen": "一根线 变成音响",
-      "voiceover": "USB 音响模式，一根线让手机变成电脑的虚拟麦克风和扬声器。",
-      "visual": "USB 线插入手机特写，电脑系统音量条与麦克风电平同时跳动；播放音乐时喇叭图标亮起，说话时输入电平跳起，双向标注。"
+      "slot": "bridge",
+      "on_screen": "一个语音桥，连多个AI",
+      "voiceover": "电脑端一个独立语音桥，连WorkBuddy、DeepSeek、豆包这些桌面AI，回复再原路回到手机。",
+      "visual": "电脑端“语音桥”图标居中，连线到WorkBuddy、DeepSeek、豆包三个Logo，回复箭头沿原路回到手机。"
     },
     {
-      "start": 35,
-      "duration": 6,
-      "on_screen": "不走WiFi 只走线",
-      "voiceover": "电脑端用 VB-CABLE 加 WASAPI 回环，安卓走 ADB、鸿蒙走 HDC 反向端口，完全不靠 WiFi。",
-      "visual": "技术示意图：手机—USB线—电脑，两条通道分别标“ADB / HDC 反向端口”与“VB-CABLE + WASAPI 回环”；WiFi 图标被打上斜杠。"
+      "slot": "dictation",
+      "on_screen": "手机当电脑听写",
+      "voiceover": "手机还能当电脑听写输入。你说的话直接写进Word、WPS、记事本，甚至表格单元格。",
+      "visual": "手机说话，文字直接出现在电脑Word、WPS、记事本和表格里，光标跟随输入，画面分屏展示多个可编辑框。"
     },
     {
-      "start": 41,
-      "duration": 7,
-      "on_screen": "测试版 已真机验证",
-      "voiceover": "现在是测试版，WorkBuddy、DeepSeek、豆包已真机验证，源码在 GitHub，欢迎来试。",
-      "visual": "手机实机演示一镜到底，叠“测试版”角标；随后出现 GitHub 地址文字与二维码，画面定格在项目 Logo 与“Elyrium 逸穹工作室”。"
+      "slot": "usb_purpose",
+      "on_screen": "USB音响，不为放歌",
+      "voiceover": "USB音响最终不是为了放歌。电脑没有麦克风、没有音响时，一部手机同时当麦克风和扬声器，直接语音操作电脑桌面。",
+      "visual": "第二重点。一台没麦克风没音响的台式机，插上一根USB线连手机，手机屏幕显示“麦克风+扬声器”。人对着手机说话，电脑桌面响应。大字“不为放歌”。"
+    },
+    {
+      "slot": "wired_desktop",
+      "on_screen": "一根USB线，不走WiFi",
+      "voiceover": "一根USB线连手机和电脑，安卓走ADB、鸿蒙走HDC，不走WiFi。你对着手机说，电脑听见，声音由手机说出。",
+      "visual": "USB线连接手机与电脑特写，标注“安卓ADB / 鸿蒙HDC”，WiFi图标被划掉。人对着手机说话，电脑屏幕响应，声音从手机播放。"
+    },
+    {
+      "slot": "cta",
+      "on_screen": "开源测试版 GitHub见",
+      "voiceover": "一部手机，做AI的眼睛、耳朵、嘴巴，也做电脑的麦克风和音箱。开源测试版已上线，GitHub搜小逸鸿蒙双模式。",
+      "visual": "四格画面快速闪回：眼睛拍照、耳朵说话、嘴巴朗读、USB麦克风音箱。最后定格GitHub仓库地址与“开源测试版”字样。"
     }
   ],
   "platforms": {
     "douyin": {
-      "title": "一个应用只留两个功能：AI 语音助手 + USB 音响",
-      "caption": "逸穹工作室开源项目：手机本地语音识别与系统朗读，电脑端一个独立语音桥连 WorkBuddy、DeepSeek、豆包；一根 USB 线还能把手机变成电脑的麦克风和喇叭，不走 WiFi。当前测试版，已真机验证，源码在 GitHub。",
+      "title": "没有麦克风、没有音响？一部手机就够",
+      "caption": "手机拍照点「拍这张」，照片通过USB直接送进电脑端AI，AI当场看图回答。手机还是AI的耳朵和嘴巴，也能当电脑的麦克风和音箱，USB一线连接，不走WiFi。开源测试版上线，GitHub搜小逸鸿蒙双模式。",
       "hashtags": [
-        "#鸿蒙",
-        "#安卓应用",
         "#开源项目",
         "#AI语音助手",
+        "#鸿蒙",
+        "#安卓",
         "#USB音响",
-        "#效率工具"
+        "#小逸鸿蒙双模式"
       ]
     },
     "xiaohongshu": {
-      "title": "把手机变成电脑的麦克风和喇叭｜开源小工具",
-      "caption": "只保留两个核心功能的一套应用：①AI 语音助手，手机本地语音识别 + 系统朗读，电脑端语音桥转发给 WorkBuddy、DeepSeek、豆包等桌面端再回传朗读；手机还能当电脑听写输入，直接写进 Word、WPS、记事本、表格单元格。②USB 音响，一根线当虚拟麦克风和扬声器，VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。测试版，WorkBuddy/DeepSeek/豆包已真机验证，源码开源。",
+      "title": "电脑没麦克风没音响？一部手机全搞定",
+      "caption": "电脑没麦克风、没音响，还要和桌面AI对话？一部手机就够。手机当耳朵本地识别、当嘴巴朗读回复，还能拍照点「拍这张」直接送进电脑端AI看图回答。USB线连接，安卓ADB、鸿蒙HDC，不走WiFi。已真机验证：豆包拍照图片通道、WorkBuddy/DeepSeek/豆包桌面端。",
       "hashtags": [
-        "#开源项目",
+        "#AI助手",
         "#鸿蒙",
-        "#安卓",
-        "#AI工具",
         "#效率工具",
-        "#语音助手",
-        "#桌面端"
+        "#开源",
+        "#桌面AI",
+        "#USB音响"
       ]
     },
     "bilibili": {
-      "title": "只留两个功能的鸿蒙/安卓应用：AI 语音助手 + USB 音响（开源测试版）",
-      "caption": "逸穹工作室（Elyrium）开源项目，作者老豆、小逸。应用只保留两个核心功能：AI 语音助手与 USB 音响。语音助手用手机本地识别和系统朗读，电脑端独立语音桥转发给 WorkBuddy、DSH/DeepSeek、豆包、ChatGPT/Codex 桌面端、Qoder 等，回复回传手机朗读；也可作电脑听写输入写入 Word、WPS、记事本、表格单元格。USB 音响模式通过 USB 线当虚拟麦克风与扬声器，电脑端 VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。当前测试版：WorkBuddy、DeepSeek、豆包已真机验证；ChatGPT/Codex 桌面端为文字通道；图片发送目前由豆包通道支持。源码：https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "title": "小逸鸿蒙双模式：一部手机，做AI的眼睛耳朵嘴巴和电脑语音入口",
+      "caption": "逸穹工作室开源项目「小逸鸿蒙双模式」。安卓/鸿蒙应用，顶部切换AI语音助手与USB音响。手机本地语音识别把话送进电脑端AI；电脑回复由手机系统朗读；手机拍照点「拍这张」，照片通过USB直接送进电脑端AI，安卓真机已验证照片进豆包自动提问并识别回答。手机照片、文件可从选文件入口发送，当前真机验证的是豆包拍照图片通道，DSH插件模式保留图片文件能力。电脑端独立语音桥连接WorkBuddy、DeepSeek、豆包（已真机验证），ChatGPT/Codex桌面端为文字通道。手机还能当电脑听写输入，写进Word/WPS/记事本/表格。USB音响的最终目的是电脑没麦克风没音响时，一部手机同时做麦克风和扬声器。安卓ADB、鸿蒙HDC反向端口，VB-CABLE+WASAPI回环，一根USB线双向传输，不走WiFi。开源地址：https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
       "hashtags": [
         "#开源",
         "#鸿蒙",
-        "#安卓开发",
-        "#AI语音助手",
-        "#USB音响",
-        "#效率工具"
+        "#AI",
+        "#语音助手",
+        "#USB音响"
       ]
     },
     "weibo": {
-      "title": "开源：只留两个功能的鸿蒙/安卓应用，AI 语音助手 + USB 音响",
-      "caption": "逸穹工作室（Elyrium）发布测试版：一套应用只保留 AI 语音助手与 USB 音响。语音助手本地识别、系统朗读，电脑端独立语音桥转发 WorkBuddy、DeepSeek、豆包等桌面端并回传朗读，还能当电脑听写输入；USB 音响用一根线把手机变成虚拟麦克风与扬声器，走 ADB/HDC 反向端口，不走 WiFi。源码已开源，欢迎试用反馈。https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "title": "一部手机=AI的眼睛耳朵嘴巴+电脑麦克风音箱",
+      "caption": "拍照点「拍这张」，照片通过USB直接送进电脑端AI看图回答；本地语音识别当耳朵，系统朗读当嘴巴；电脑没麦克风没音响时，一部手机同时当麦克风和扬声器。开源测试版：https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
       "hashtags": [
-        "#开源项目",
-        "#鸿蒙",
-        "#AI语音助手",
-        "#USB音响",
-        "#效率工具"
+        "#AI",
+        "#开源",
+        "#鸿蒙"
       ]
     },
     "youtube_shorts": {
-      "title": "Two functions only: AI voice assistant + USB speaker (HarmonyOS/Android, open source)",
-      "caption": "Elyrium Studio's open-source app keeps just two core features. AI Voice Assistant: on-device speech recognition and system TTS on the phone, plus a standalone desktop voice bridge that forwards to WorkBuddy, DeepSeek, Doubao and more, then speaks the reply back. It also works as desktop dictation into Word, WPS, Notepad and spreadsheet cells. USB Speaker mode turns the phone into a virtual mic and speaker over a USB cable — VB-CABLE + WASAPI loopback on PC, ADB reverse port on Android, HDC on HarmonyOS, no WiFi. Beta build; WorkBuddy, DeepSeek and Doubao verified on real devices. Source: https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "title": "One Phone = AI Eyes, Ears, Mouth + PC Mic & Speaker",
+      "caption": "Xiaoyi Harmony Dual Mode by Elyrium: one Android/HarmonyOS app turns your phone into AI's eyes, ears and mouth, and your PC's microphone and speaker. Tap 'Shoot this' and the photo goes over USB straight into desktop AI for on-the-spot visual answers (verified on Android with Doubao). Local speech recognition sends your words to desktop AI; replies are read aloud by the phone. A standalone voice bridge connects WorkBuddy, DeepSeek and Doubao (verified); ChatGPT/Codex desktop are text-only. The phone can also dictate into Word/WPS/Notepad/spreadsheets. USB sound mode's real goal: when your PC has no mic or speakers, one phone does both for voice control. ADB on Android, HDC reverse port on HarmonyOS; VB-CABLE + WASAPI loopback; one USB cable, no WiFi. Note: photo/file sending is currently verified on Doubao's image channel; DSH plugin mode keeps image/file capability. Open source: https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
       "hashtags": [
         "#opensource",
+        "#AI",
         "#HarmonyOS",
-        "#Android",
-        "#AIVoiceAssistant",
-        "#USBAudio",
-        "#Productivity"
+        "#USB",
+        "#VoiceAssistant"
       ]
     }
   }

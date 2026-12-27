@@ -1,13 +1,8 @@
 Title
-Two functions only: AI voice assistant + USB speaker (HarmonyOS/Android, open source)
+One Phone = AI Eyes, Ears, Mouth + PC Mic & Speaker
 
 Description
-Elyrium Studio's open-source app keeps just two core features.
+Xiaoyi Harmony Dual Mode by Elyrium: one Android/HarmonyOS app turns your phone into AI's eyes, ears and mouth, and your PC's microphone and speaker. Tap 'Shoot this' and the photo goes over USB straight into desktop AI for on-the-spot visual answers (verified on Android with Doubao). Local speech recognition sends your words to desktop AI; replies are read aloud by the phone. A standalone voice bridge connects WorkBuddy, DeepSeek and Doubao (verified); ChatGPT/Codex desktop are text-only. The phone can also dictate into Word/WPS/Notepad/spreadsheets. USB sound mode's real goal: when your PC has no mic or speakers, one phone does both for voice control. ADB on Android, HDC reverse port on HarmonyOS; VB-CABLE + WASAPI loopback; one USB cable, no WiFi. Note: photo/file sending is currently verified on Doubao's image channel; DSH plugin mode keeps image/file capability. Open source: https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
 
-AI Voice Assistant: on-device speech recognition and system TTS on the phone, plus a standalone desktop voice bridge that forwards to WorkBuddy, DeepSeek, Doubao and more, then speaks the reply back. It also works as desktop dictation into Word, WPS, Notepad and spreadsheet cells.
-
-USB Speaker mode turns the phone into a virtual mic and speaker over a USB cable - VB-CABLE + WASAPI loopback on PC, ADB reverse port on Android, HDC on HarmonyOS, no WiFi.
-
-Beta build; WorkBuddy, DeepSeek and Doubao verified on real devices. Source: https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
-
-#opensource #HarmonyOS #Android #AIVoiceAssistant #USBAudio #Productivity
+Hashtags
+#opensource #AI #HarmonyOS #USB #VoiceAssistant

@@ -1,10 +1,8 @@
 标题
-开源：只留两个功能的鸿蒙/安卓应用，AI 语音助手 + USB 音响
+一部手机=AI的眼睛耳朵嘴巴+电脑麦克风音箱
 
 正文
-逸穹工作室（Elyrium）发布测试版：一套应用只保留 AI 语音助手与 USB 音响。语音助手本地识别、系统朗读，电脑端独立语音桥转发 WorkBuddy、DeepSeek、豆包等桌面端并回传朗读，还能当电脑听写输入；USB 音响用一根线把手机变成虚拟麦克风与扬声器，走 ADB/HDC 反向端口，不走 WiFi。源码已开源，欢迎试用反馈。
-
-https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
+拍照点「拍这张」，照片通过USB直接送进电脑端AI看图回答；本地语音识别当耳朵，系统朗读当嘴巴；电脑没麦克风没音响时，一部手机同时当麦克风和扬声器。开源测试版：https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
 
 话题
-#开源项目 #鸿蒙 #AI语音助手 #USB音响 #效率工具
+#AI #开源 #鸿蒙
