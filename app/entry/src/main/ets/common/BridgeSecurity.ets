@@ -1,0 +1,27 @@
+// 默认通过 USB 反向端口连接电脑端独立语音桥；局域网 HTTPS 可在设置中手动填写。
+export const DEFAULT_BRIDGE: string = 'http://127.0.0.1:17890';
+
+// 生产桥当前自签证书的 SPKI SHA-256，证书更新时必须同步更新。
+export const DEFAULT_BRIDGE_PUBLIC_KEY_PIN: string = 'geJh3WeKncTT7KcLdrgn/avPK4YBFDmu4DI/BnNpqsY=';
+
+export const DEFAULT_BRIDGE_CA_PEM: string =
+  '-----BEGIN CERTIFICATE-----\n' +
+  'MIIDPzCCAiegAwIBAgIUMQPeOrW4T80vzGS+F/kiN4xwvSswDQYJKoZIhvcNAQEL\n' +
+  'BQAwHjEcMBoGA1UEAwwTeGlhb3lpLXZvaWNlLWJyaWRnZTAeFw0yNjEyMjIyMzM0\n' +
+  'NDlaFw0zMTEyMjEyMzM0NDlaMB4xHDAaBgNVBAMME3hpYW95aS12b2ljZS1icmlk\n' +
+  'Z2UwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDJx7yE1f49GZbvJ3EM\n' +
+  '3ccrH6dIIFgUzIXKtlMYZCDgUWnDm3BwT0PExTbtFn7hm2WNRiTiADgG4ggnoLnd\n' +
+  '5rE4aIPSCzraD3CWrgNQQQs7LxedE/QOKKMnhSIdxAk4GnNX7+lD4HVzAi5p3uJg\n' +
+  'oXpW99JYqMpifR+Q3AvS6mY1QbSq+aGzwPL2pW2yrc4oMqh1CVIqiArQ2KQqUl6W\n' +
+  'h5h8jdi/tJZdYXoo+hIohvxb+8LG2s5kj/DUe4hPCbV5ns9l2fPKuKIUd9TN5P9m\n' +
+  'CKlJyWbL2RDspq0Stg1Qs4RcdSHea8q3jPAH5gMoWo4X6Le4Jy+7T/GYLzV0p3s5\n' +
+  '2sapAgMBAAGjdTBzMB0GA1UdDgQWBBT1FNFp96TGptVxoFwvpt/6ZMksPzAfBgNV\n' +
+  'HSMEGDAWgBT1FNFp96TGptVxoFwvpt/6ZMksPzAPBgNVHRMBAf8EBTADAQH/MCAG\n' +
+  'A1UdEQQZMBeHBMCoH0CHBH8AAAGCCWxvY2FsaG9zdDANBgkqhkiG9w0BAQsFAAOC\n' +
+  'AQEAsYelDj4iFWvxiJFNg2Oe8EWuzs6A0kG155jArX5AMomQlck6Cc2QXP2Xhki9\n' +
+  'lHB+QvI5FJJbmawudcGukNNBQL+5QyYF6Ve4BU+dHqILviKUQHZdjpZQVtdCHz6p\n' +
+  'qFWDly2fgdzxcRmTRxjFGi0FJF6FxZvK2shTToDyTZIHT4Hx7O2/lKWoixCEWCz0\n' +
+  'P7qBiNrFpnZmRQAFbcTJNCU1L2I10d5p7oo/skhZniEgH8ctYxyzBTgLtq2avhQV\n' +
+  '7xU7R7246vKFC04Eud/tbbH2Sg7O4tJh2jCbY5Mw0+PTmf6WeQWSnm/Yy9Rbt8tz\n' +
+  'fdQ5O8Cd/ybyrpXILXFDL9kJGg==\n' +
+  '-----END CERTIFICATE-----';

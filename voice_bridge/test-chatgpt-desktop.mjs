@@ -1,0 +1,68 @@
+import assert from "node:assert/strict"
+import { extractChatGptDesktopReply, isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
+
+const T = (rid, name, x, y, w, h, parentName = "对话") => ({ type: "ControlType.Text", name, x, y, w, h, rid, parentRid: "root", parentName, off: false, offscreen: false })
+const B = (name, x, y, w, h) => ({ name, x, y, w, h, rid: "b-" + name })
+const base = {
+  ok: true, hwnd: 1, pid: 1,
+  focused: { enabled: true, hasKeyboardFocus: true, offscreen: false, processId: 1, controlType: "ControlType.Edit", className: "ProseMirror ProseMirror-focused", name: "使用 ChatGPT 工作", x: 584, y: 932, w: 713, h: 40 },
+  edits: [{ type: "ControlType.Edit", name: "使用 ChatGPT 工作", cls: "ProseMirror ProseMirror-focused", x: 584, y: 932, w: 713, h: 40 }],
+  elements: [
+    T("u-marker", "你说：", 1307, 278, 2, 1),
+    T("q", "现在调试好了吗", 1180, 290, 113, 21),
+    T("a-marker-1", "ChatGPT 说：", 572, 410, 2, 1),
+    T("a-1", "第一段回答", 572, 412, 615, 21),
+    T("time-1", "7:51", 630, 538, 27, 20, ""),
+    B("用时 9秒", 568, 370, 88, 24),
+    B("执行了 2 条命令", 572, 454, 156, 24),
+    T("status-1", "执行了 ", 596, 455, 53, 21),
+    T("status-2", " 条命令", 657, 455, 53, 21),
+    T("a-marker-2", "ChatGPT 说：", 572, 500, 2, 1),
+    T("a-2", "工具后第二段", 572, 502, 684, 47),
+    B("复制", 568, 580, 27, 26),
+    { type: "ControlType.Edit", name: "使用 ChatGPT 工作", x: 584, y: 932, w: 713, h: 40, rid: "composer" }
+  ],
+  buttonRects: [B("复制", 568, 580, 27, 26), B("用时 9秒", 568, 370, 88, 24), B("执行了 2 条命令", 572, 454, 156, 24)]
+}
+
+// 1) 过滤时间戳、用时和工具状态，只返回 ChatGPT 说出的正文
+{
+  const r = extractChatGptDesktopReply(base, null, "现在调试好了吗")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "第一段回答\n工具后第二段")
+  assert.ok(!r.text.includes("7:51"))
+  assert.ok(!r.text.includes("执行了"))
+}
+
+// 2) 出现“停止”或正在执行状态时绝不判定完成
+{
+  const busy = { ...base, buttonRects: [...base.buttonRects, B("停止", 1272, 980, 29, 28)] , elements: [...base.elements, { type: "ControlType.Button", name: "停止", x: 1272, y: 980, w: 29, h: 28, rid: "stop", off: false, offscreen: false }] }
+  assert.equal(isChatGptDesktopGenerating(busy), true)
+  const r = extractChatGptDesktopReply(busy, null, "现在调试好了吗")
+  assert.equal(r.ok, false); assert.equal(r.generating, true)
+}
+
+// 2b) 窗口位于副屏或横向平移时，回复仍能提取（不能依赖写死的屏幕横坐标）
+{
+  const dx = 1920
+  const shifted = {
+    ...base,
+    focused: { ...base.focused, x: base.focused.x + dx },
+    edits: base.edits.map(e => ({ ...e, x: e.x + dx })),
+    elements: base.elements.map(e => ({ ...e, x: e.x + dx })),
+    buttonRects: base.buttonRects.map(e => ({ ...e, x: e.x + dx }))
+  }
+  const r = extractChatGptDesktopReply(shifted, null, "现在调试好了吗")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "第一段回答\n工具后第二段")
+}
+
+// 3) 后续用户消息和其时间戳不能混入当前回答
+{
+  const withNextTurn = { ...base, elements: [...base.elements, T("u-marker-2", "你说：", 1307, 594, 2, 1), T("q2", "下一句", 1180, 606, 100, 21), T("time-2", "7:52", 1244, 646, 27, 20, ""), T("a-marker-3", "ChatGPT 说：", 572, 686, 2, 1), T("a-3", "下一轮回答", 572, 688, 600, 21)] }
+  const r = extractChatGptDesktopReply(withNextTurn, null, "现在调试好了吗")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "第一段回答\n工具后第二段")
+}
+
+console.log("CHATGPT_DESKTOP_EXTRACT_TESTS_PASS")

@@ -1,0 +1,47 @@
+{
+  "name": "@local/xiaoyi-voice-bridge",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Local HTTP bridge between the Xiaoyi Android voice app on the P30 and any AI client or editable text box on Windows.",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "standalone.mjs",
+    "codebuddy_backend.js",
+    "bridge.config.example.json",
+    "dictation.js",
+    "registry.js",
+    "profiles.json",
+    "uia_client.js",
+    "uia_worker.ps1",
+    "reply_engine.js",
+    "attachment_verify.js",
+    "chatgpt_desktop_extract.js",
+    "win_injector.ps1",
+    "doubao_reply_extract.js",
+    "qoder_reply_extract.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node standalone.mjs",
+    "test": "node test-dictation.mjs && node test-registry.mjs && node test-reply-engine.mjs && node test-codebuddy-backend.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
+  },
+  "dependencies": {
+    "classic-level": "^1.4.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

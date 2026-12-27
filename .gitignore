@@ -1,0 +1,49 @@
+# Local secrets and runtime configuration
+.codebuddy/
+voice_bridge/bridge.config.local.json
+voice_bridge/bridge.config.json
+voice_bridge/profiles.local.json
+voice_bridge/tls/
+voice_bridge/cordis.patch.yml
+*.keystore
+*.jks
+*.p12
+
+# Dependencies and runtime
+voice_bridge/node_modules/
+voice_bridge/logs/
+voice_bridge/*.pid
+pc_bridge/.venv/
+pc_bridge/logs/
+pc_bridge/*.pid
+pc_bridge/__pycache__/
+__pycache__/
+*.pyc
+
+# Third-party binaries downloaded/collected locally
+pc_bridge/vendor/
+pc_bridge/tools/*.exe
+pc_bridge/tools/*.dll
+
+# Android build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Harmony build output
+app/.hvigor/
+app/oh_modules/
+app/build/
+app/entry/build/
+app/local.properties
+
+# Release artifacts and local debug artifacts
+dist/
+*.apk
+*.hap
+/*.jpeg
+/*.jpg
+/*.png
+/*.json
+*.log

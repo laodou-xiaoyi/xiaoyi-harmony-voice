@@ -1,0 +1,124 @@
+# 小逸鸿蒙双模式（AI 语音助手 + USB 音响）
+
+**逸穹工作室**  
+**作者：老豆、小逸**
+
+把安卓/鸿蒙手机变成电脑的“AI 语音入口 + 外接麦克风/扬声器”的开源实验项目。
+
+同一套应用只保留两个功能：
+
+1. **AI 语音助手**：手机本地语音识别/朗读，通过电脑端“小逸语音桥”把文字送进 WorkBuddy、DSH/DeepSeek、ChatGPT/Codex 桌面端、豆包、Qoder 等 AI 软件，并把回复取回手机朗读。
+2. **USB 音响**：通过 USB 数据线把手机麦克风上传电脑，把电脑声音回传手机扬声器，电脑侧使用 VB-CABLE 暴露给任意语音软件。
+
+页面顶部使用 **“AI 语音助手 / USB 音响”** 两个按钮切换，不保留旧版“手机当音响”滑动开关。
+
+## 当前验证状态
+
+| 组件 | 状态 |
+|---|---|
+| 鸿蒙应用 2.1.0 | 已构建、已装真机，双模式切换与 USB 声卡链路通过 |
+| 安卓应用 2.1.0 | 已构建调试 APK（约 61 MB），待接安卓真机完成安装与切换验收 |
+| 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
+| 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
+| WorkBuddy AI | 已实测：独立桥经 CodeBuddy CLI + DeepSeek-V4.1-Flash 回答成功 |
+| DSH / DeepSeek | 独立桥下经 DeepSeek-V4.1-Flash 回答成功；DSH 插件模式保留为可选 |
+| 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
+| ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
+| Qoder CN / 微信 | 沿用已验证的 UIA 通道与安全规则 |
+
+详细记录见 [AI 客户端实测记录](docs/AI客户端实测记录_2026-12-27.md) 与 [双模式整合验收记录](docs/双模式整合验收记录_2026-12-27.md)。
+
+## 两个“桥”的关系
+
+### 1. 小逸语音桥（AI 对话）
+
+- 目录：`voice_bridge/`
+- 独立启动：`node standalone.mjs`，默认监听 `127.0.0.1:17890`
+- 安卓：`adb reverse tcp:17890 tcp:17890`
+- 鸿蒙：`hdc rport tcp:17890 tcp:17890`
+- 通过 USB 反向端口访问，默认不暴露到局域网；也支持配置自签 HTTPS 供局域网使用。
+- **不依赖 DSH 运行**：DSH 仅作为可选插件通道保留；WorkBuddy/DeepSeek 目标默认走 CodeBuddy CLI。
+
+### 2. USB 音频桥（手机当音响）
+
+- 目录：`pc_bridge/`
+- 电脑端程序：`pc_bridge/audio_bridge.py`
+- 手机→电脑 TCP `18080`，电脑→手机 TCP `18081`，经 HDC/ADB 反向端口通过 USB 数据传输。
+- 电脑侧虚拟麦克风：VB-CABLE（需要单独安装官方驱动）。
+- 电脑声音来源：WASAPI Loopback（默认 Realtek 扬声器）。
+- 这条链路不走 WiFi，也不依赖 DSH。
+
+## 快速开始
+
+### 电脑公共准备（一次）
+
+1. 安装 Node.js 18+、Python 3.10+。
+2. Windows 没有 VB-CABLE 时，双击 `pc_bridge/install_virtual_microphone.cmd` 安装官方驱动。
+3. 如需 WorkBuddy 通道，安装并登录 `@tencent-ai/codebuddy-code`（CodeBuddy CLI）。
+4. 用 USB 连接**一台**手机并开启 HDC 或 ADB 调试。
+5. 双击 `pc_bridge/start_all.cmd`。
+   - 自动生成 `voice_bridge/bridge.config.local.json`（随机口令）；
+   - 启动独立语音桥；
+   - 自动识别鸿蒙/安卓并建立 17890、18080、18081 三个反向端口；
+   - 启动 USB 音频桥。
+
+停止全部服务：双击 `pc_bridge/stop_all.cmd`。
+
+### 鸿蒙版
+
+1. 打开 HDC/USB 调试。
+2. 双击 `pc_bridge/install_harmony_app.cmd`。
+3. 打开手机“小逸鸿蒙”；首次可在底部“桥设置”填写地址与口令（默认 USB 模式为 `http://127.0.0.1:17890`）。
+4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
+
+安装包：`dist/xiaoyi-harmony-2.1.0.hap`
+
+### 安卓版
+
+1. 打开开发者选项 → USB 调试，首次连接在手机上允许调试。
+2. 双击 `pc_bridge/install_android_app.cmd`，或运行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_android_app.ps1 -ModelsDir "<models目录>"
+```
+
+3. 脚本会安装 APK、推送 `bridge.txt`，并把本地 ASR/TTS 模型推到：
+   `/sdcard/Android/data/cn.xiaoyi.voice/files/models/`
+4. 顶部两个按钮分别为“AI 语音助手 / USB 音响”。
+
+安装包：`dist/xiaoyi-android-2.1.0-debug.apk`
+
+完整步骤见 [安装与打包说明](docs/安装与打包说明.md) 和 [功能使用说明书](docs/手机当音响_功能使用说明书.md)。
+
+## 目录结构
+
+```text
+.
+├─ app/               鸿蒙应用源码（Index.ets 为 AI 首页，UsbAudioBridge.ets 为 USB 音响页）
+├─ android/           安卓应用源码（Kotlin，Gradle 7.3 / SDK 33）
+├─ voice_bridge/      独立 AI 语音桥（Node.js + PowerShell UIA 注入）
+├─ pc_bridge/         USB 音频桥、VB-CABLE 安装脚本、手机安装脚本
+├─ docs/              使用、安装打包、AI 客户端实测与验收记录
+├─ dist/              本地构建产物（HAP/APK，Git 忽略，发布到 Releases）
+├─ AUTHORS.md
+├─ NOTICE
+└─ LICENSE
+```
+
+## 构建
+
+- 鸿蒙：DevEco command-line-tools / hvigor，`build --modules entry --product default --build-mode debug`。
+- 安卓：JDK 17 + Android SDK 33，`gradlew.bat assembleDebug`。
+- 详细命令、模型文件清单、签名与发布方法见 [安装与打包说明](docs/安装与打包说明.md)。
+
+## 安全与隐私
+
+- 语音桥所有 `/voice/*` 接口（除 `/voice/health`）要求 `X-Xiaoyi-Token`。
+- 语音桥不记录听写文本、聊天正文、音频或 token；日志只记录 requestId、状态与耗时。
+- 独立模式默认只监听 `127.0.0.1`，通过 USB 反向端口访问，不暴露到 WiFi。
+- `bridge.config.local.json`、`profiles.local.json`、私钥、token、模型和第三方安装包不进入 Git 仓库。
+- 仓库不包含 VB-CABLE 安装包；安装脚本只从 VB-Audio 官方页面下载并校验 SHA-256 与 Authenticode 签名。
+
+## 开源许可
+
+本项目以 **Apache License 2.0** 开源，版权归 **逸穹工作室（老豆、小逸）** 所有。第三方组件与外部软件许可见 [NOTICE](NOTICE)。

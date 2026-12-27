@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "dsh",
+      "name": "DSH / DeepSeek",
+      "channel": "dsh-api",
+      "verified": true,
+      "legacySubmitReason": "chat_window_dsh",
+      "match": { "exe": ["DeepSeek Harness.exe"], "titleContains": ["DeepSeek Harness"] },
+      "send": true,
+      "reply": { "strategy": "dsh-events" },
+      "attachments": { "image": true, "file": true }
+    },
+    {
+      "id": "doubao",
+      "name": "豆包",
+      "channel": "uia",
+      "verified": true,
+      "legacySubmitReason": "chat_window_doubao",
+      "match": { "exe": ["DoubaoWork.exe"], "titleContains": ["豆包工作"] },
+      "send": true,
+      "reply": { "strategy": "doubao", "pollMs": 220, "stablePolls": 2 },
+      "attachments": { "image": true, "file": true, "flow": "doubao" }
+    },
+    {
+      "id": "qoder",
+      "name": "Qoder CN",
+      "channel": "uia",
+      "verified": true,
+      "legacySubmitReason": "chat_window_dsh",
+      "match": { "exe": ["Qoder CN.exe"], "titleContains": ["Qoder CN"] },
+      "focus": { "controlType": "ControlType.Edit", "classNameContains": ["loop-rich-editor"], "nameEquals": "发送任务消息" },
+      "send": true,
+      "reply": { "strategy": "qoder", "pollMs": 350, "stablePolls": 2 },
+      "attachments": { "image": true, "file": true, "flow": "generic" }
+    },
+    {
+      "id": "wechat",
+      "name": "微信",
+      "channel": "uia",
+      "verified": true,
+      "match": { "exe": ["Weixin.exe"], "windowClass": ["Qt51514QWindowIcon"], "titleAny": true },
+      "send": false,
+      "writeMode": "clipboard-paste",
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy AI",
+      "channel": "codebuddy-cli",
+      "verified": true,
+      "match": { "exe": ["WorkBuddy-app.exe", "WorkBuddyAI-app.exe"], "titleContains": ["WorkBuddy"] },
+      "send": true,
+      "focusFallback": "window",
+      "reply": { "strategy": "codebuddy-cli" },
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "chatgpt-desktop",
+      "name": "ChatGPT / Codex（桌面）",
+      "channel": "uia",
+      "verified": true,
+      "legacySubmitReason": "chat_window_dsh",
+      "match": { "exe": ["ChatGPT.exe"], "titleContains": ["ChatGPT", "Codex"] },
+      "focus": {
+        "controlType": "ControlType.Edit",
+        "frameworkId": "Chrome",
+        "classNameContains": ["ProseMirror"],
+        "nameContains": ["ChatGPT", "Codex"]
+      },
+      "send": true,
+      "reply": { "strategy": "chatgpt-desktop", "pollMs": 300, "stablePolls": 3 },
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "yuanbao",
+      "name": "元宝",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["yuanbao.exe"], "titleContains": ["元宝"] },
+      "send": true,
+      "reply": {
+        "strategy": "baseline-diff",
+        "pollMs": 300,
+        "stablePolls": 3,
+        "ignoreLineRegex": "^(今天|昨天|星期[一二三四五六日天])\\s*\\d{1,2}:\\d{2}$|^由 AI 生成$"
+      },
+      "attachments": { "image": true, "file": true, "flow": "generic" }
+    },
+    {
+      "id": "web-kimi",
+      "name": "Kimi（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["kimi"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-chatgpt",
+      "name": "ChatGPT（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["chatgpt"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-claude",
+      "name": "Claude（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["claude"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-deepseek",
+      "name": "DeepSeek（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["deepseek"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-tongyi",
+      "name": "通义（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["通义"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-wenxin",
+      "name": "文心（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["文心"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-zhipu",
+      "name": "智谱清言（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["智谱", "清言"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    },
+    {
+      "id": "web-xinghuo",
+      "name": "讯飞星火（网页）",
+      "channel": "uia",
+      "verified": false,
+      "match": { "exe": ["chrome.exe", "msedge.exe", "firefox.exe", "360chrome.exe", "qqbrowser.exe", "brave.exe", "opera.exe"], "titleContains": ["星火", "讯飞"] },
+      "send": false,
+      "requireChatFocus": true,
+      "reply": null,
+      "attachments": { "image": false, "file": false }
+    }
+  ]
+}

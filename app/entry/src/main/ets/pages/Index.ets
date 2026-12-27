@@ -1,0 +1,1501 @@
+import { BusinessError } from '@kit.BasicServicesKit';
+import { router } from '@kit.ArkUI';
+import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { audio } from '@kit.AudioKit';
+import { http } from '@kit.NetworkKit';
+import { cameraPicker, camera } from '@kit.CameraKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
+import { preferences } from '@kit.ArkData';
+import {
+  DEFAULT_BRIDGE,
+  DEFAULT_BRIDGE_PUBLIC_KEY_PIN,
+  DEFAULT_BRIDGE_CA_PEM
+} from '../common/BridgeSecurity';
+
+const PREFS_NAME: string = 'xiaoyi_config';
+const REPLY_TIMEOUT_MS: number = 95000;
+const PCM_RING_BYTES: number = 4 * 1024 * 1024;
+
+// ---------- 连续对话（手机当音响）阈值 ----------
+const CONTINUOUS_SILENCE_MS: number = 900;     // 说话后连续静音约 800-1000ms → 自动断句
+const CONTINUOUS_SPEAK_THRESHOLD: number = 900; // 实测环境底噪约 20-500，提高到 900 避免误触发
+const CONTINUOUS_MIN_SPEECH_MS: number = 250;   // 连续超过阈值 250ms 才算开始说话，过滤瞬时噪声
+const CONTINUOUS_START_GUARD_MS: number = 500;  // 开始监听后先屏蔽 500ms 瞬态噪声
+const CONTINUOUS_RESUME_DELAY_MS: number = 1000; // TTS 完成后等尾音结束再开始监听
+
+interface ReplyData {
+  state?: string;
+  text?: string;
+  reply?: string;
+  partial?: string;
+  error?: string;
+  targetName?: string;
+}
+
+interface SubmitResp {
+  ok?: boolean;
+  submitted?: boolean;
+  submitReason?: string;
+  target?: string;
+  targetName?: string;
+  chars?: number;
+  error?: string;
+  code?: string;
+}
+
+interface VocabRow {
+  from: string;
+  to: string;
+  used: number;
+  at: number;
+}
+
+@Entry
+@Component
+struct Index {
+  @State message: string = 'AI语音助手';
+  @State status: string = '正在初始化…';
+  @State transcript: string = '';
+  @State reply: string = '';
+  @State replySpeaker: string = '小逸';
+  @State listening: boolean = false;
+  @State ready: boolean = false;
+  @State phase: string = 'init';
+  @State draft: string = '';
+  @State bridge: string = DEFAULT_BRIDGE;
+  @State token: string = '';
+  @State showSettings: boolean = false;
+  @State setUrl: string = '';
+  @State setToken: string = '';
+  @State showVocab: boolean = false;
+  @State vocabRows: VocabRow[] = [];
+  @State newFrom: string = '';
+  @State newTo: string = '';
+  private ttsEngine: textToSpeech.TextToSpeechEngine | undefined = undefined;
+  private asrEngine: speechRecognizer.SpeechRecognitionEngine | undefined = undefined;
+  private sessionId: string = '';
+  private seq: number = 1;
+  private lastResult: string = '';
+  private finalizedText: string = '';
+  private lastShownText: string = '';
+  private capturer: audio.AudioCapturer | undefined = undefined;
+  private pcmRing: Uint8Array = new Uint8Array(PCM_RING_BYTES);
+  private pcmHead: number = 0;
+  private pcmCount: number = 0;
+  private feedTimer: number = -1;
+  private asrRefreshTimer: number = -1;
+  private pageDisposed: boolean = false;
+  private aiSuspended: boolean = false;
+  private chatScroller: Scroller = new Scroller();
+  private activeTtsRequestId: string = '';
+  private sentTranscriptBaseline: string = '';
+
+  // ---------- 连续对话（手机当音响） ----------
+  // 每次启动必须为 false，不持久化跨重启。
+  @State continuousMode: boolean = false;
+  private continuousRunId: number = 0;        // 递增 token，防止旧回调启动新一轮
+  private continuousOpToken: number = 0;      // 递增 token，防止停止后旧异步请求改状态/TTS/续听
+  private continuousTimer: number = -1;        // 可清理的定时器（resume / silence detect 共用）
+  private continuousFinishCalled: boolean = false; // 每轮 ASR finish 只调一次
+  private continuousSilenceStart: number = 0;  // 最近一次检测到静音的时刻
+  private continuousListenStart: number = 0;   // 本轮开始监听时刻
+  private continuousHasSpeech: boolean = false; // 本轮是否检测到过说话
+  private continuousSpeechStart: number = 0;   // 连续超过阈值的起始时刻
+  private continuousLastTtsText: string = '';   // 最近一次朗读文本的归一化片段，用于回声兜底
+  private continuousLastTtsAt: number = 0;
+
+  aboutToAppear(): void {
+    this.pageDisposed = false;
+    this.loadConfig();
+    this.vocabRows = this.loadVocab();
+    this.initAll();
+  }
+
+  onPageShow(): void {
+    if (this.aiSuspended) {
+      this.aiSuspended = false;
+      if (this.ready && !this.listening && this.phase === 'ready') {
+        this.status = '已返回 AI 语音助手 · 点一下开始说话';
+      }
+    }
+  }
+
+  private async openUsbAudioMode(): Promise<void> {
+    if (this.aiSuspended) return;
+    this.aiSuspended = true;
+    if (this.continuousMode) this.stopContinuousMode('切换到 USB 音响模式');
+    this.listening = false;
+    if (this.asrRefreshTimer >= 0) {
+      clearTimeout(this.asrRefreshTimer);
+      this.asrRefreshTimer = -1;
+    }
+    this.stopCapture();
+    let cancelled = this.sessionId;
+    this.sessionId = '';
+    if (this.asrEngine && cancelled) {
+      try { this.asrEngine.cancel(cancelled); } catch (e) {}
+    }
+    if (this.ttsEngine) {
+      try { this.ttsEngine.stop(); } catch (e) {}
+    }
+    this.activeTtsRequestId = '';
+    this.phase = 'ready';
+    this.status = '正在切换到 USB 音响模式…';
+    try {
+      await router.pushUrl({ url: 'pages/UsbAudioBridge' });
+    } catch (e) {
+      this.aiSuspended = false;
+      let err = e as BusinessError;
+      this.status = '打开 USB 音响失败：' + err.code + ' ' + err.message;
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.pageDisposed = true;
+    this.stopContinuousMode('页面离开');
+    this.listening = false;
+    if (this.asrRefreshTimer >= 0) { clearTimeout(this.asrRefreshTimer); this.asrRefreshTimer = -1; }
+    this.stopCapture();
+    if (this.asrEngine && this.sessionId) {
+      try { this.asrEngine.cancel(this.sessionId); } catch (e) {}
+    }
+    if (this.ttsEngine) {
+      try { this.ttsEngine.stop(); } catch (e) {}
+      try { this.ttsEngine.shutdown(); } catch (e) {}
+    }
+    if (this.asrEngine) { try { this.asrEngine.shutdown(); } catch (e) {} }
+    this.ttsEngine = undefined;
+    this.asrEngine = undefined;
+  }
+
+  // ---------- 配置（preferences 持久化：桥地址/口令 + 纠错词库） ----------
+  private pref(): preferences.Preferences {
+    let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    return preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
+  }
+
+  private loadConfig(): void {
+    try {
+      let p = this.pref();
+      let u = p.getSync('bridgeUrl', DEFAULT_BRIDGE) as string;
+      let t = p.getSync('bridgeToken', '') as string;
+      // 旧版默认 HTTP 地址统一迁移到新的 HTTPS 入口；口令仍需在设置里更新。
+      if (u === 'http://192.168.31.64:17890') {
+        u = DEFAULT_BRIDGE;
+        t = '';
+        p.putSync('bridgeUrl', u);
+        p.putSync('bridgeToken', '');
+        p.flush().then(() => {}).catch((e: BusinessError) => {});
+      }
+      if (u && (u.indexOf('https://') === 0 || u.indexOf('http://127.0.0.1') === 0 || u.indexOf('http://localhost') === 0)) {
+        this.bridge = u;
+      }
+      if (t) { this.token = t; }
+    } catch (e) {}
+  }
+
+  private saveBridgeSettings(): void {
+    let url = this.setUrl.trim();
+    while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
+    let tok = this.setToken.trim();
+    if (url.indexOf('https://') !== 0 && url.indexOf('http://127.0.0.1') !== 0 && url.indexOf('http://localhost') !== 0) {
+      this.status = '局域网桥必须使用 https://（仅本机回环可临时用 http://）。';
+      return;
+    }
+    if (!tok) {
+      this.status = '口令不能为空。';
+      return;
+    }
+    this.bridge = url;
+    this.token = tok;
+    try {
+      let p = this.pref();
+      p.putSync('bridgeUrl', url);
+      p.putSync('bridgeToken', tok);
+      p.flush().then(() => {}).catch((e: BusinessError) => {});
+      this.status = '桥设置已保存：' + url;
+      this.showSettings = false;
+    } catch (e) {
+      this.status = '保存桥设置失败';
+    }
+  }
+
+  private loadVocab(): VocabRow[] {
+    try {
+      let p = this.pref();
+      let raw = p.getSync('corrections', '[]') as string;
+      let arr = JSON.parse(raw) as VocabRow[];
+      let out: VocabRow[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        let r = arr[i];
+        if (r && r.from && r.from.length >= 2 && r.to && r.from !== r.to) {
+          out.push({ from: r.from, to: r.to, used: r.used || 0, at: r.at || 0 });
+        }
+      }
+      return out;
+    } catch (e) { return []; }
+  }
+
+  private saveVocab(): void {
+    try {
+      let p = this.pref();
+      p.putSync('corrections', JSON.stringify(this.vocabRows));
+      p.flush().then(() => {}).catch((e: BusinessError) => {});
+    } catch (e) {}
+    this.scheduleAsrRefresh();
+  }
+
+  private escapeRegExp(s: string): string {
+    return s.replace(new RegExp('[.*+?^${}()|[\\]\\\\]', 'g'), '\\$&');
+  }
+
+  // 套用纠错词库：一次性最长匹配，避免 A→B 后又级联成 C。
+  private applyCorrections(raw: string): string {
+    let out = raw;
+    if (!out) return out;
+    let rules = this.vocabRows.slice();
+    rules.sort((a: VocabRow, b: VocabRow) => b.from.length - a.from.length);
+    let unique: VocabRow[] = [];
+    for (let i = 0; i < rules.length; i++) {
+      let exists = false;
+      for (let j = 0; j < unique.length; j++) { if (unique[j].from === rules[i].from) { exists = true; break; } }
+      if (!exists && rules[i].from.length >= 2 && rules[i].to) unique.push(rules[i]);
+    }
+    if (unique.length === 0) return out;
+    let parts: string[] = [];
+    for (let i = 0; i < unique.length; i++) parts.push(this.escapeRegExp(unique[i].from));
+    let pattern = new RegExp(parts.join('|'), 'g');
+    return out.replace(pattern, (m: string): string => {
+      for (let i = 0; i < unique.length; i++) { if (unique[i].from === m) return unique[i].to; }
+      return m;
+    });
+  }
+
+  // 学习：识别原文 vs 用户改后文字，取中间差异（至少 2 字）
+  private learnCorrections(raw: string, edited: string): void {
+    let a = raw.trim(); let b = edited.trim();
+    if (!a || !b || a === b) return;
+    let p = 0; let m = Math.min(a.length, b.length);
+    while (p < m && a.charAt(p) === b.charAt(p)) { p++; }
+    let s = 0;
+    while (s < a.length - p && s < b.length - p && a.charAt(a.length - 1 - s) === b.charAt(b.length - 1 - s)) { s++; }
+    let midA = a.substring(p, a.length - s);
+    let midB = b.substring(p, b.length - s);
+    if (!midA || !midB || midA === midB) return;
+    if (midA.length < 2 || midA.length > 20 || midB.length > 30) return;
+    let list = this.vocabRows.slice();
+    let hit = -1;
+    for (let i = 0; i < list.length; i++) { if (list[i].from === midA) { hit = i; break; } }
+    if (hit >= 0) {
+      list[hit] = { from: midA, to: midB, used: (list[hit].used || 0) + 1, at: Date.now() };
+    } else {
+      if (list.length >= 200) {
+        list.sort((a: VocabRow, b: VocabRow) => (a.at || 0) - (b.at || 0));
+        list.shift();
+      }
+      list.push({ from: midA, to: midB, used: 1, at: Date.now() });
+    }
+    this.vocabRows = list;
+    this.saveVocab();
+  }
+
+  private addVocab(): void {
+    let f = this.newFrom.trim(); let t = this.newTo.trim();
+    if (f.length < 2) { this.status = '左边至少要 2 个字。'; return; }
+    if (!t) { this.status = '右边不能为空。'; return; }
+    if (f === t) { this.status = '两边一样，不用记。'; return; }
+    if (f.length > 20 || t.length > 30) { this.status = '词条太长，最多左边20字、右边30字。'; return; }
+    let list = this.vocabRows.slice();
+    let hit = -1;
+    for (let i = 0; i < list.length; i++) { if (list[i].from === f) { hit = i; break; } }
+    if (hit >= 0) {
+      list[hit] = { from: f, to: t, used: (list[hit].used || 0) + 1, at: Date.now() };
+    } else {
+      if (list.length >= 200) {
+        list.sort((a: VocabRow, b: VocabRow) => (a.at || 0) - (b.at || 0));
+        list.shift();
+      }
+      list.push({ from: f, to: t, used: 0, at: Date.now() });
+    }
+    this.vocabRows = list;
+    this.saveVocab();
+    this.newFrom = ''; this.newTo = '';
+    this.status = '已加入纠错词库：' + f + ' → ' + t;
+  }
+
+  private removeVocab(idx: number): void {
+    let list = this.vocabRows.slice();
+    if (idx >= 0 && idx < list.length) {
+      let gone = list[idx];
+      list.splice(idx, 1);
+      this.vocabRows = list;
+      this.saveVocab();
+      this.status = '已删除：' + gone.from + ' → ' + gone.to;
+    }
+  }
+
+  private clearVocab(): void {
+    this.vocabRows = [];
+    this.saveVocab();
+    this.status = '纠错词库已清空。';
+  }
+
+  // ---------- 引擎初始化（TTS 失败不拖死 ASR） ----------
+  private async initAll(): Promise<void> {
+    try {
+      await this.initTts();
+    } catch (e) {
+      this.status = '朗读初始化失败（不影响说话）';
+    }
+    try {
+      await this.initAsr();
+      this.ready = true;
+      this.phase = 'ready';
+      if (this.token) this.status = '就绪 · 点一下开始说话';
+      else {
+        this.status = '首次使用请填写桥口令';
+        this.setUrl = this.bridge;
+        this.setToken = '';
+        this.showSettings = true;
+      }
+    } catch (e) {
+      let err = e as BusinessError;
+      this.status = '识别初始化失败:' + err.code + ' ' + err.message;
+    }
+  }
+
+  private async initTts(): Promise<void> {
+    let extra: Record<string, Object> = { 'style': 'interaction-broadcast', 'locate': 'CN', 'name': 'XiaoyiTts' };
+    // 本地 SDK 文档：1 = offline（当前唯一支持模式）。
+    let p: textToSpeech.CreateEngineParams = { language: 'zh-CN', person: 0, online: 1, extraParams: extra };
+    this.ttsEngine = await textToSpeech.createEngine(p);
+    let listener: textToSpeech.SpeakListener = {
+      onStart: (requestId: string, response: textToSpeech.StartResponse) => {
+        if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
+        this.phase = 'speaking'; this.status = '小逸正在说话…';
+      },
+      onComplete: (requestId: string, response: textToSpeech.CompleteResponse) => {
+        if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
+        this.activeTtsRequestId = '';
+        this.continuousLastTtsText = this.normalizeEchoText(this.reply);
+        this.continuousLastTtsAt = Date.now();
+        if (this.phase === 'speaking') { this.phase = 'ready'; this.status = '说完了 · 可以继续说话'; }
+        // 连续模式：TTS 正常完成后延迟再开始监听
+        if (this.continuousMode) {
+          this.scheduleContinuousResume();
+        }
+      },
+      onStop: (requestId: string, response: textToSpeech.StopResponse) => {
+        if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
+        this.activeTtsRequestId = '';
+        if (this.phase === 'speaking') { this.phase = 'ready'; }
+        // onStop 表示被外部打断（如 stopContinuousMode），不自动续听
+      },
+      onData: (requestId: string, audio: ArrayBuffer, response: textToSpeech.SynthesisResponse) => {},
+      onError: (requestId: string, errorCode: number, errorMessage: string) => {
+        if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
+        this.activeTtsRequestId = '';
+        if (this.phase === 'speaking') { this.phase = 'ready'; }
+        // 连续模式下 TTS 出错 → 退出连续模式
+        if (this.continuousMode) {
+          this.stopContinuousMode('朗读出错（' + errorCode + '）');
+        } else {
+          this.status = '朗读出错，点一下继续（' + errorCode + '）';
+        }
+      }
+    };
+    this.ttsEngine.setListener(listener);
+  }
+
+  private async initAsr(): Promise<void> {
+    let extra: Record<string, Object> = {
+      'locate': 'CN',
+      'recognizerMode': 'long',
+      'sysGeneralLexicon': this.asrHotwords()
+    };
+    // 本地 SDK 文档：1 = offline，只有离线模式受支持。
+    let p: speechRecognizer.CreateEngineParams = { language: 'zh-CN', online: 1, extraParams: extra };
+    this.asrEngine = await speechRecognizer.createEngine(p);
+    let listener: speechRecognizer.RecognitionListener = {
+      onStart: (sessionId: string, eventMessage: string) => {
+        if (sessionId !== this.sessionId) return;
+        this.status = this.continuousMode ? '【手机当音响】正在听…' : '我在听，请说…';
+      },
+      onEvent: (sessionId: string, eventCode: number, eventMessage: string) => {},
+      onResult: (sessionId: string, result: speechRecognizer.SpeechRecognitionResult) => {
+        if (sessionId !== this.sessionId) return;
+        let part = result.result || '';
+        if (result.isFinal) {
+          if (part) { if (this.finalizedText && part.indexOf(this.finalizedText) === 0) this.finalizedText = part; else this.finalizedText += part; }
+          this.transcript = this.finalizedText;
+          this.lastResult = this.finalizedText;
+        } else {
+          this.transcript = (this.finalizedText && part.indexOf(this.finalizedText) === 0) ? part : this.finalizedText + part;
+        }
+      },
+      onComplete: (sessionId: string, eventMessage: string) => {
+        if ((this.pageDisposed || this.aiSuspended) || sessionId !== this.sessionId) return;
+        this.listening = false;
+        this.stopCapture();
+        let text = this.fixName(this.applyCorrections((this.transcript || this.lastResult).trim()));
+        this.transcript = text;
+        this.lastShownText = text;
+        if (this.continuousMode && this.isLikelySelfEcho(text)) {
+          this.status = '检测到回声，继续听…';
+          this.transcript = '';
+          this.lastResult = '';
+          this.finalizedText = '';
+          this.sentTranscriptBaseline = '';
+          this.phase = 'ready';
+          this.scheduleContinuousResume();
+        } else if (text) {
+          this.sendToBridge(text);
+        } else {
+          // 没听清
+          if (this.continuousMode) {
+            this.stopContinuousMode('没有听清，连续模式已停止');
+          } else {
+            this.phase = 'ready';
+            this.status = '没听清，点一下再说';
+          }
+        }
+      },
+      onError: (sessionId: string, errorCode: number, errorMessage: string) => {
+        if ((this.pageDisposed || this.aiSuspended) || sessionId !== this.sessionId) return;
+        this.listening = false;
+        this.stopCapture();
+        // 连续模式下 ASR 出错 → 退出连续模式
+        if (this.continuousMode) {
+          this.stopContinuousMode('识别出错:' + errorCode + ' ' + errorMessage);
+        } else {
+          this.phase = 'ready';
+          this.status = '识别出错:' + errorCode + ' ' + errorMessage;
+        }
+      }
+    };
+    this.asrEngine.setListener(listener);
+  }
+
+  private asrHotwords(): string[] {
+    let out: string[] = ['小逸'];
+    for (let i = 0; i < this.vocabRows.length; i++) {
+      let w = (this.vocabRows[i].to || '').trim();
+      if (w.length < 2 || w.length > 20) continue;
+      let seen = false;
+      for (let j = 0; j < out.length; j++) { if (out[j] === w) { seen = true; break; } }
+      if (!seen && out.length < 200) out.push(w);
+    }
+    return out;
+  }
+
+  private scheduleAsrRefresh(): void {
+    if (!this.ready || (this.pageDisposed || this.aiSuspended)) return;
+    if (this.asrRefreshTimer >= 0) clearTimeout(this.asrRefreshTimer);
+    this.asrRefreshTimer = setTimeout(() => {
+      this.asrRefreshTimer = -1;
+      this.rebuildAsrEngine();
+    }, 120);
+  }
+
+  private async rebuildAsrEngine(): Promise<void> {
+    if ((this.pageDisposed || this.aiSuspended) || !this.ready || this.listening || this.phase === 'recognizing') return;
+    let old = this.asrEngine;
+    this.asrEngine = undefined;
+    if (old) { try { old.shutdown(); } catch (e) {} }
+    try {
+      await this.initAsr();
+    } catch (e) { this.status = '热词更新失败，重启应用后恢复'; }
+  }
+
+  private async ensureMicPermission(): Promise<boolean> {
+    try {
+      let at = abilityAccessCtrl.createAtManager();
+      let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      let res = await at.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+      return res.authResults.length > 0 && res.authResults[0] === 0;
+    } catch (e) { return false; }
+  }
+
+  private async onTalkClick(): Promise<void> {
+    if (!this.asrEngine) { this.status = '识别引擎还没准备好'; return; }
+    if (this.showSettings || this.showVocab) return;
+    // 用户手动操作优先：打断连续模式
+    if (this.continuousMode) {
+      this.stopContinuousMode('用户手动操作');
+      return;
+    }
+    if (!this.listening && this.phase !== 'ready') { return; }
+    if (this.listening) {
+      this.listening = false;
+      this.phase = 'recognizing';
+      this.stopCapture();
+      this.asrEngine.finish(this.sessionId);
+      this.status = '正在识别…';
+      return;
+    }
+    let ok = await this.ensureMicPermission();
+    if (!ok) { this.status = '需要麦克风权限'; return; }
+    this.transcript = ''; this.lastResult = ''; this.finalizedText = ''; this.sentTranscriptBaseline = '';
+    this.sessionId = 'xy' + Date.now();
+    this.listening = true;
+    this.phase = 'listening';
+    this.status = '我在听，请说…';
+    try {
+      let startExtra: Record<string, Object> = { 'maxAudioDuration': 120000 };
+      this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
+      this.pcmHead = 0; this.pcmCount = 0;
+      this.startMicFeed();
+    } catch (e) { let err = e as BusinessError; this.listening = false; this.phase = 'ready'; this.status = '开始识别失败:' + err.code; }
+  }
+
+  private editSpeechText(): void {
+    if (!this.listening) return;
+    // 用户编辑文字 → 退出连续模式
+    if (this.continuousMode) { this.stopContinuousMode('用户编辑文字'); }
+    this.listening = false;
+    this.stopCapture();
+    let cancelled = this.sessionId;
+    this.sessionId = '';
+    if (this.asrEngine && cancelled) {
+      try { this.asrEngine.cancel(cancelled); } catch (e) {}
+    }
+    let text = this.fixName(this.applyCorrections(this.transcript.trim()));
+    this.transcript = text;
+    this.lastShownText = text;
+    this.phase = 'editing';
+    this.status = '已停下，改好点发送给小逸';
+  }
+
+  private clearSpeech(): void {
+    if (!this.listening && this.phase !== 'editing' && this.phase !== 'ready') return;
+    // 用户清除 → 退出连续模式
+    if (this.continuousMode) { this.stopContinuousMode('用户清除'); }
+    let wasListening = this.listening;
+    this.listening = false;
+    this.stopCapture();
+    let cancelled = this.sessionId;
+    this.sessionId = '';
+    if (wasListening && this.asrEngine && cancelled) {
+      try { this.asrEngine.cancel(cancelled); } catch (e) {}
+    }
+    this.transcript = '';
+    this.reply = '';
+    this.lastResult = '';
+    this.finalizedText = '';
+    this.sentTranscriptBaseline = '';
+    this.phase = 'ready';
+    this.status = '已清除，重新说吧';
+  }
+
+  private sendEditedTranscript(): void {
+    if (this.phase !== 'editing' && this.phase !== 'ready') return;
+    let text = this.transcript.trim();
+    if (!text) { this.status = '没有可发送的文字，重新说吧'; return; }
+    let raw = (this.phase === 'editing' && this.lastShownText && this.lastShownText !== text) ? this.lastShownText : '';
+    this.transcript = text;
+    this.sendToBridge(text, raw);
+  }
+
+  private hasUnsentTranscript(): boolean {
+    let cur = this.transcript.trim();
+    return cur.length > 0 && cur !== this.sentTranscriptBaseline;
+  }
+
+  private canEditTranscript(): boolean {
+    return this.phase === 'listening' || this.phase === 'editing' || this.phase === 'ready';
+  }
+
+  private showClearButton(): boolean {
+    return this.phase === 'listening' || this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript());
+  }
+
+  private mainButtonText(): string {
+    if (this.continuousMode) {
+      if (this.phase === 'listening') return '【手机当音响】停止';
+      if (this.phase === 'speaking') return this.replySpeaker + '正在说话… 点此停';
+      return '【手机当音响】停止';
+    }
+    if (this.phase === 'listening') return '说完，发送';
+    if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) return '发送';
+    if (this.phase === 'ready') return '点一下，开始说话';
+    if (this.phase === 'speaking') return this.replySpeaker + '正在说话…';
+    return '处理中…';
+  }
+
+  private onMainClick(): void {
+    // 连续模式下，主按钮随时可以打断
+    if (this.continuousMode) {
+      this.stopContinuousMode('用户停止了连续对话');
+      return;
+    }
+    if (this.phase === 'listening') { this.onTalkClick(); return; }
+    if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) {
+      this.sendEditedTranscript();
+      return;
+    }
+    if (this.phase === 'ready') this.onTalkClick();
+  }
+
+  private transcriptDisplay(): string {
+    return this.transcript ? ('你：' + this.transcript) : '说的话显示在这里，可修改…';
+  }
+
+  private replyDisplay(): string {
+    return this.reply ? (this.replySpeaker + '：' + this.reply) : 'AI：…';
+  }
+
+  private statusColor(): string {
+    let s = this.status;
+    if (s.indexOf('失败') >= 0 || s.indexOf('出错') >= 0 || s.indexOf('没写入') >= 0 || s.indexOf('超时') >= 0 ||
+      s.indexOf('不能为空') >= 0 || s.indexOf('太大') >= 0 || s.indexOf('不完整') >= 0 || s.indexOf('不是 JPEG') >= 0 ||
+      s.indexOf('口令不对') >= 0 || s.indexOf('不支持') >= 0 || s.indexOf('连接中断') >= 0 ||
+      s.indexOf('连接异常') >= 0 || s.indexOf('没有听清') >= 0 || s.indexOf('没等到') >= 0) return '#F48C6C';
+    return '#ECF5F2';
+  }
+
+  private stopCapture(): void {
+    if (this.feedTimer >= 0) { clearInterval(this.feedTimer); this.feedTimer = -1; }
+    let c = this.capturer; this.capturer = undefined; this.pcmHead = 0; this.pcmCount = 0;
+    if (c) {
+      let cc: audio.AudioCapturer = c as audio.AudioCapturer;
+      cc.stop().then(() => {
+        cc.release().catch((e: BusinessError) => {});
+      }).catch((e: BusinessError) => {
+        cc.release().catch((err: BusinessError) => {});
+      });
+    }
+  }
+
+  private pushPcm(buffer: ArrayBuffer): void {
+    let bytes = new Uint8Array(buffer);
+    for (let i = 0; i < bytes.length; i++) {
+      if (this.pcmCount >= PCM_RING_BYTES) {
+        this.pcmHead = (this.pcmHead + 1) % PCM_RING_BYTES;
+        this.pcmCount--;
+      }
+      let tail = (this.pcmHead + this.pcmCount) % PCM_RING_BYTES;
+      this.pcmRing[tail] = bytes[i];
+      this.pcmCount++;
+    }
+    // 连续模式：基于 PCM RMS 做保守自动断句
+    if (this.continuousMode && this.listening) {
+      this.continuousRmsCheck(buffer);
+    }
+  }
+
+  // 计算 16-bit PCM 的 RMS 能量，判断说话/静音状态
+  private continuousRmsCheck(buffer: ArrayBuffer): void {
+    let samples = new Int16Array(buffer);
+    if (samples.length === 0) return;
+    let sum: number = 0;
+    for (let i = 0; i < samples.length; i++) {
+      let v = samples[i];
+      sum += v * v;
+    }
+    let rms = Math.sqrt(sum / samples.length);
+    let now = Date.now();
+    if (now - this.continuousListenStart < CONTINUOUS_START_GUARD_MS) return;
+    if (rms > CONTINUOUS_SPEAK_THRESHOLD) {
+      if (this.continuousSpeechStart === 0) this.continuousSpeechStart = now;
+      if (!this.continuousHasSpeech && now - this.continuousSpeechStart >= CONTINUOUS_MIN_SPEECH_MS) {
+        this.continuousHasSpeech = true;
+        this.continuousSilenceStart = 0;
+      } else if (this.continuousHasSpeech) {
+        this.continuousSilenceStart = 0;
+      }
+    } else {
+      // 静音
+      if (this.continuousHasSpeech) {
+        // 之前有说话，开始计静音
+        if (this.continuousSilenceStart === 0) {
+          this.continuousSilenceStart = now;
+        } else if (now - this.continuousSilenceStart >= CONTINUOUS_SILENCE_MS) {
+          // 连续静音超过阈值 → 自动断句发送
+          if (!this.continuousFinishCalled && this.asrEngine && this.sessionId) {
+            this.continuousFinishCalled = true;
+            this.listening = false;
+            this.phase = 'recognizing';
+            this.stopCapture();
+            try {
+              this.asrEngine.finish(this.sessionId);
+              this.status = '正在识别…';
+            } catch (e) {
+              // finish 失败不能静默吞掉并卡在 recognizing
+              let err = e as BusinessError;
+              this.stopContinuousMode('自动断句失败:' + err.code + ' ' + err.message + '，连续模式已停止');
+            }
+          }
+        }
+      } else {
+        this.continuousSpeechStart = 0;
+        // 手机当音响模式持续等待用户说话，不因空等自动退出。
+      }
+    }
+  }
+
+  private popPcm(size: number): Uint8Array {
+    let out = new Uint8Array(size);
+    for (let i = 0; i < size; i++) {
+      out[i] = this.pcmRing[this.pcmHead];
+      this.pcmHead = (this.pcmHead + 1) % PCM_RING_BYTES;
+      this.pcmCount--;
+    }
+    return out;
+  }
+
+  private async startMicFeed(): Promise<void> {
+    try {
+      let streamInfo: audio.AudioStreamInfo = { samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000, channels: audio.AudioChannel.CHANNEL_1, sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE, encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW };
+      let capturerInfo: audio.AudioCapturerInfo = { source: audio.SourceType.SOURCE_TYPE_VOICE_RECOGNITION, capturerFlags: 0 };
+      let opts: audio.AudioCapturerOptions = { streamInfo: streamInfo, capturerInfo: capturerInfo };
+      let cap = await audio.createAudioCapturer(opts);
+      if ((this.pageDisposed || this.aiSuspended) || !this.listening) {
+        try { await cap.release(); } catch (e) {}
+        return;
+      }
+      this.capturer = cap;
+      cap.on('readData', (buffer: ArrayBuffer) => {
+        if (!(this.pageDisposed || this.aiSuspended) && this.listening) this.pushPcm(buffer);
+      });
+      await cap.start();
+      if ((this.pageDisposed || this.aiSuspended) || !this.listening) {
+        this.stopCapture();
+        return;
+      }
+      this.feedTimer = setInterval(() => {
+        if (!this.listening || !this.asrEngine || this.pcmCount < 1280) return;
+        let chunk = this.popPcm(1280);
+        try { this.asrEngine.writeAudio(this.sessionId, chunk); } catch (e) { console.error('writeAudio failed'); }
+      }, 40);
+    } catch (e) {
+      let err = e as BusinessError;
+      this.listening = false;
+      this.stopCapture();
+      this.phase = 'ready';
+      this.status = '麦克风启动失败:' + err.code + ' ' + err.message;
+    }
+  }
+
+  private fixName(t: string): string {
+    let s = t;
+    let bad: string[] = ['小易', '小叶', '小姨', '小艺', '小译', '晓易', '晓译', '小义', '小意', '小亿', '小毅', '小依'];
+    // 只在句首称呼时纠正，避免把普通句子里的“我小姨今天来”改坏。
+    for (let i = 0; i < bad.length; i++) {
+      if (s.indexOf(bad[i]) === 0) { s = '小逸' + s.substring(bad[i].length); break; }
+    }
+    return s;
+  }
+
+  // ---------- 桥：统一的 dictation 流程（写进电脑光标 / 发给能对话的 AI / 回复回传） ----------
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+  }
+
+  private errorFromBody(raw: string, fallback: string): string {
+    try {
+      let o = JSON.parse(raw) as SubmitResp;
+      if (o && o.error) return o.error;
+    } catch (e) {}
+    return fallback;
+  }
+
+  private errorCodeFromBody(raw: string): string {
+    try {
+      let o = JSON.parse(raw) as SubmitResp;
+      return o.code || '';
+    } catch (e) { return ''; }
+  }
+
+  private withTls(url: string, opts: http.HttpRequestOptions): http.HttpRequestOptions {
+    if (url.indexOf('https://192.168.31.64:') === 0) {
+      opts.caData = DEFAULT_BRIDGE_CA_PEM;
+      opts.certificatePinning = {
+        publicKeyHash: DEFAULT_BRIDGE_PUBLIC_KEY_PIN,
+        hashAlgorithm: 'SHA-256'
+      };
+    }
+    return opts;
+  }
+
+  private async testBridgeSettings(): Promise<void> {
+    let url = this.setUrl.trim();
+    while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
+    let tok = this.setToken.trim();
+    if (url.indexOf('https://') !== 0 && url.indexOf('http://127.0.0.1') !== 0 && url.indexOf('http://localhost') !== 0) {
+      this.status = '局域网桥必须使用 https://。';
+      return;
+    }
+    if (!tok) { this.status = '请先填写口令再测试。'; return; }
+    this.status = '正在测试连接与口令…';
+    let client = http.createHttp();
+    try {
+      let opts = this.withTls(url, {
+        method: http.RequestMethod.GET,
+        header: { 'X-Xiaoyi-Token': tok },
+        connectTimeout: 5000,
+        readTimeout: 8000,
+        expectDataType: http.HttpDataType.STRING
+      });
+      let res = await client.request(url + '/voice/targets', opts);
+      if (res.responseCode === 200) this.status = '连接成功：地址、证书指纹（HTTPS）和口令均正确。';
+      else if (res.responseCode === 401) this.status = '能连到桥，但口令不对。';
+      else this.status = '桥返回 HTTP ' + res.responseCode;
+    } catch (e) {
+      let err = e as BusinessError;
+      this.status = '连接失败：' + err.code + ' ' + err.message;
+    } finally {
+      client.destroy();
+    }
+  }
+
+  // 轮询回复（/voice/dictate/reply）：done→显示+朗读；error/timeout→提示；95 秒超时
+  // guardContinuous：调用方在发起请求时捕获的"当时是否处于连续模式"快照。
+  //   不依赖当前 continuousMode，因为 stopContinuousMode 会把它变 false，导致守卫短路、在途请求继续执行。
+  // opToken：调用方传入的连续操作令牌快照，每次循环和返回前都校验，停止后旧请求立即丢弃。
+  private async pollReply(client: http.HttpRequest, requestId: string, startedAt: number, opToken: number, guardContinuous: boolean): Promise<void> {
+    let enc = encodeURIComponent(requestId);
+    let gh: Record<string, string> = { 'X-Xiaoyi-Token': this.token };
+    let deadline = startedAt + REPLY_TIMEOUT_MS;
+    while (!(this.pageDisposed || this.aiSuspended)) {
+      // 连续模式：令牌已变（用户停止/手动操作）→ 立即丢弃，不改状态/TTS/续听
+      if (guardContinuous && this.continuousOpToken !== opToken) return;
+      if (Date.now() >= deadline) {
+        // 连续模式下超时 → 退出（再次校验令牌）
+        if (guardContinuous) {
+          if (this.continuousOpToken !== opToken) return;
+          this.stopContinuousMode('没等到回复（超时），连续模式已停止');
+        } else {
+          this.phase = 'ready';
+          this.status = '没等到回复（超时）。到电脑上看一眼，不会自动重发。';
+        }
+        return;
+      }
+      try {
+        let pollOpts = this.withTls(this.bridge, {
+          method: http.RequestMethod.GET,
+          header: gh,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 5000,
+          readTimeout: 10000
+        });
+        let rr = await client.request(this.bridge + '/voice/dictate/reply?requestId=' + enc, pollOpts);
+        // POST 返回后校验令牌：连续模式下停止后丢弃旧结果
+        if ((this.pageDisposed || this.aiSuspended)) return;
+        if (guardContinuous && this.continuousOpToken !== opToken) return;
+        let data = JSON.parse(rr.result as string) as ReplyData;
+        if ((this.pageDisposed || this.aiSuspended)) return;
+        if (guardContinuous && this.continuousOpToken !== opToken) return;
+        if (data.targetName) { this.replySpeaker = data.targetName; }
+        if (data.state === 'done') {
+          // 设置 speaking / speakReply 前最终校验令牌
+          if (guardContinuous && this.continuousOpToken !== opToken) return;
+          this.reply = data.reply || '';
+          this.status = this.replySpeaker + '说…';
+          this.phase = 'speaking';
+          if (this.reply) {
+            this.speakReply(this.reply);
+          } else {
+            // 回复无文字 → 连续模式退出
+            if (guardContinuous) {
+              if (this.continuousOpToken !== opToken) return;
+              this.stopContinuousMode('收到了回复但没有文字，连续模式已停止');
+            } else {
+              this.phase = 'ready';
+              this.status = '收到了回复，但没有文字，到电脑上看。';
+            }
+          }
+          return;
+        }
+        if (data.state === 'error' || data.state === 'timeout') {
+          // 桥返回错误 → 连续模式退出（校验令牌）
+          if (guardContinuous) {
+            if (this.continuousOpToken !== opToken) return;
+            this.stopContinuousMode('没等到回复：' + (data.error || '读取回复失败'));
+          } else {
+            this.phase = 'ready';
+            this.status = '没等到回复：' + (data.error || '读取回复失败');
+          }
+          return;
+        }
+        if (data.partial) { this.reply = data.partial; }
+      } catch (e) {
+        // 连续模式下连接异常 → 退出（不确定状态，不自动重试）
+        if (guardContinuous) {
+          if (this.continuousOpToken !== opToken) return;
+          let err = e as BusinessError;
+          this.stopContinuousMode('连接异常，连续模式已停止（' + err.code + '）');
+          return;
+        }
+        if (!(this.pageDisposed || this.aiSuspended)) this.status = '连接暂时不稳，继续等…';
+      }
+      await this.sleep(350);
+    }
+  }
+
+  private async sendToBridge(text: string, learnRaw: string = ''): Promise<void> {
+    this.phase = 'thinking';
+    this.status = '正在发给小逸…';
+    this.reply = '';
+    this.replySpeaker = 'AI';
+    // 连续模式：在入口捕获当前操作令牌快照，停止后递增使旧请求结果被丢弃
+    let opToken = this.continuousOpToken;
+    let wasContinuous = this.continuousMode;
+    let startedAt = Date.now();
+    let requestId = 'q' + startedAt + '-' + (this.seq++);
+    let client = http.createHttp();
+    try {
+      let headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Xiaoyi-Token': this.token };
+      let body: Record<string, Object> = { 'text': text, 'requestId': requestId, 'autoSubmit': true };
+      let opts: http.HttpRequestOptions = this.withTls(this.bridge, {
+        method: http.RequestMethod.POST,
+        header: headers,
+        extraData: JSON.stringify(body),
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 5000,
+        readTimeout: 15000
+      });
+      let res: http.HttpResponse;
+      try {
+        res = await client.request(this.bridge + '/voice/dictate', opts);
+      } catch (firstError) {
+        if ((this.pageDisposed || this.aiSuspended)) return;
+        // 连续模式：连接首次异常不重试，立即退出
+        if (wasContinuous) {
+          if (this.continuousOpToken !== opToken) return;
+          let err = firstError as BusinessError;
+          this.stopContinuousMode('连接失败，连续模式已停止（' + err.code + '）');
+          return;
+        }
+        // 单次模式：用同一编号重试一次
+        this.status = '连接暂时不稳，用同一编号重试…';
+        await this.sleep(600);
+        res = await client.request(this.bridge + '/voice/dictate', opts);
+      }
+      // POST 返回后校验令牌：连续模式下停止后丢弃旧结果
+      if ((this.pageDisposed || this.aiSuspended)) return;
+      if (wasContinuous && this.continuousOpToken !== opToken) return;
+      let raw = (typeof res.result === 'string') ? (res.result as string) : '';
+      let tries = 0;
+      // 连续模式：禁用 409 dictation_busy 循环重试；单次模式保留原行为
+      while (!wasContinuous && res.responseCode === 409 && this.errorCodeFromBody(raw) === 'dictation_busy' && tries < 20 && !(this.pageDisposed || this.aiSuspended)) {
+        this.status = '上一条还在处理，稍等…';
+        await this.sleep(500);
+        if ((this.pageDisposed || this.aiSuspended)) return;
+        res = await client.request(this.bridge + '/voice/dictate', opts);
+        raw = (typeof res.result === 'string') ? (res.result as string) : '';
+        tries++;
+      }
+      if ((this.pageDisposed || this.aiSuspended)) return;
+      if (wasContinuous && this.continuousOpToken !== opToken) return;
+      // 连续模式：遇到 409 或非 200 立即退出
+      if (wasContinuous && (res.responseCode === 409 || res.responseCode !== 200)) {
+        let msg = '没写入：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
+        if (this.continuousOpToken !== opToken) return;
+        this.stopContinuousMode(msg);
+        return;
+      }
+      if (res.responseCode !== 200) {
+        let msg = '没写入：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
+        if (this.continuousMode) { this.stopContinuousMode(msg); } else { this.phase = 'ready'; this.status = msg; }
+        return;
+      }
+      let obj = JSON.parse(raw) as SubmitResp;
+      if (!obj.ok) {
+        let msg = '没写入：' + (obj.error || '电脑没有写入文字');
+        if (wasContinuous && this.continuousOpToken !== opToken) return;
+        if (this.continuousMode) { this.stopContinuousMode(msg); } else { this.phase = 'ready'; this.status = msg; }
+        return;
+      }
+      if (obj.targetName) { this.replySpeaker = obj.targetName; } else { this.replySpeaker = 'AI'; }
+      this.sentTranscriptBaseline = text;
+      if (learnRaw && learnRaw !== text) this.learnCorrections(learnRaw, text);
+      if (obj.submitted) {
+        if (wasContinuous && this.continuousOpToken !== opToken) return;
+        this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
+        await this.pollReply(client, requestId, Date.now(), opToken, wasContinuous);
+      } else {
+        let n = obj.chars || text.length;
+        let msg = '已写入电脑 · ' + n + ' 字（未自动发出）。再说下一句，点下面开始说话。';
+        if (wasContinuous && this.continuousOpToken !== opToken) return;
+        if (this.continuousMode) { this.stopContinuousMode('目标未自动发出，连续模式已停止'); } else { this.phase = 'ready'; this.status = msg; }
+      }
+    } catch (e) {
+      let err = e as BusinessError;
+      // 连续模式下连接中断 → 退出（不确定状态，不自动重试）
+      if (wasContinuous) {
+        if (this.continuousOpToken !== opToken) return;
+        this.stopContinuousMode('连接中断，不确定是否写入，连续模式已停止（' + err.code + '）');
+      } else {
+        this.phase = 'ready';
+        this.status = '连接中断，不确定是否写入。先看电脑；不会自动换编号重发（' + err.code + '）';
+      }
+    } finally {
+      client.destroy();
+    }
+  }
+
+  private async readUriBuffer(uri: string, maxBytes: number, what: string): Promise<ArrayBuffer> {
+    let file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+    try {
+      let st = fileIo.statSync(file.fd);
+      if (st.size <= 0) throw new Error('内容为空');
+      if (st.size > maxBytes) throw new Error(what + '太大，最多 ' + Math.floor(maxBytes / 1024 / 1024) + 'MB');
+      let buf = new ArrayBuffer(st.size);
+      let readLen = await fileIo.read(file.fd, buf);
+      if (readLen !== st.size) throw new Error(what + '读取不完整');
+      return buf;
+    } finally {
+      try { fileIo.closeSync(file); } catch (e) {}
+    }
+  }
+
+  private isJpeg(buf: ArrayBuffer): boolean {
+    if (buf.byteLength < 2) return false;
+    let u = new Uint8Array(buf);
+    return u[0] === 0xFF && u[1] === 0xD8;
+  }
+
+  private async pickFileAndSend(): Promise<void> {
+    if (this.phase !== 'ready') return;
+    try {
+      let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      let opts = new picker.DocumentSelectOptions();
+      opts.maxSelectNumber = 1;
+      let result: string[] = await new picker.DocumentViewPicker(ctx).select(opts);
+      if (!result || result.length === 0) { this.status = '没选文件'; return; }
+      let uri = result[0];
+      let name = uri.split('/').pop() || 'file';
+      try { name = decodeURIComponent(name); } catch (e) {}
+      let buf = await this.readUriBuffer(uri, 60 * 1024 * 1024, '文件');
+      this.phase = 'thinking';
+      this.status = '正在发给小逸文件…';
+      this.transcript = '[文件] ' + name;
+      this.reply = '';
+      this.replySpeaker = 'AI';
+      let startedAt = Date.now();
+      let requestId = 'file-' + startedAt + '-' + (this.seq++);
+      let client = http.createHttp();
+      try {
+        let headers: Record<string, string> = { 'Content-Type': 'application/octet-stream', 'X-Xiaoyi-Token': this.token };
+        let postOpts: http.HttpRequestOptions = this.withTls(this.bridge, {
+          method: http.RequestMethod.POST,
+          header: headers,
+          extraData: buf,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 10000,
+          readTimeout: 60000
+        });
+        let res = await client.request(this.bridge + '/voice/file?requestId=' + encodeURIComponent(requestId) + '&filename=' + encodeURIComponent(name), postOpts);
+        if (res.responseCode !== 200) {
+          let raw = (typeof res.result === 'string') ? (res.result as string) : '';
+          this.status = '文件发送失败：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
+          this.phase = 'ready';
+          return;
+        }
+        this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
+        await this.pollReply(client, requestId, Date.now(), this.continuousOpToken, false);
+      } finally { client.destroy(); }
+    } catch (e) { let err = e as BusinessError; this.status = '选文件失败:' + err.code + ' ' + err.message; this.phase = 'ready'; }
+  }
+
+  private async takePhoto(facing: string): Promise<void> {
+    if (this.phase !== 'ready') return;
+    try {
+      let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      let profile: cameraPicker.PickerProfile = {
+        cameraPosition: facing === 'front' ? camera.CameraPosition.CAMERA_POSITION_FRONT : camera.CameraPosition.CAMERA_POSITION_BACK
+      };
+      let pr = await cameraPicker.pick(ctx, [cameraPicker.PickerMediaType.PHOTO], profile);
+      if (pr.resultCode !== 0 || !pr.resultUri) { this.status = '拍照取消了'; return; }
+      let buf = await this.readUriBuffer(pr.resultUri, 16 * 1024 * 1024, '照片');
+      if (!this.isJpeg(buf)) { this.status = '相机返回的不是 JPEG 格式，未发送。'; this.phase = 'ready'; return; }
+      this.phase = 'thinking';
+      this.status = '正在发给小逸看照片…';
+      this.transcript = '[拍了一张照片]';
+      this.reply = '';
+      this.replySpeaker = 'AI';
+      let startedAt = Date.now();
+      let requestId = 'photo-' + startedAt + '-' + (this.seq++);
+      let client = http.createHttp();
+      try {
+        let headers: Record<string, string> = { 'Content-Type': 'image/jpeg', 'X-Xiaoyi-Token': this.token };
+        let opts: http.HttpRequestOptions = this.withTls(this.bridge, {
+          method: http.RequestMethod.POST,
+          header: headers,
+          extraData: buf,
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 10000,
+          readTimeout: 30000
+        });
+        let res = await client.request(this.bridge + '/voice/image?requestId=' + encodeURIComponent(requestId) + '&camera=' + facing, opts);
+        if (res.responseCode !== 200) {
+          let raw = (typeof res.result === 'string') ? (res.result as string) : '';
+          this.status = '照片发送失败：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
+          this.phase = 'ready';
+          return;
+        }
+        this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
+        await this.pollReply(client, requestId, Date.now(), this.continuousOpToken, false);
+      } finally { client.destroy(); }
+    } catch (e) { let err = e as BusinessError; this.status = '拍照失败:' + err.code + ' ' + err.message; this.phase = 'ready'; }
+  }
+
+  private sendDraft(): void {
+    if (!this.ready || this.phase !== 'ready') return;
+    let t = this.draft.trim();
+    if (!t) { this.status = '先粘贴文字再点发送'; return; }
+    this.draft = '';
+    this.transcript = t;
+    this.lastShownText = t;
+    this.sendToBridge(t);
+  }
+
+  // ---------- TTS：数字转中文 ----------
+  private digitsToChinese(digits: string): string {
+    let map = '零一二三四五六七八九'; let r = '';
+    for (let i = 0; i < digits.length; i++) { let c = digits.charAt(i); if (c >= '0' && c <= '9') r += map.charAt(Number(c)); }
+    return r;
+  }
+  private sectionToChinese(section: number): string {
+    let units = ['', '十', '百', '千']; let d = '零一二三四五六七八九'; let n = section; let pos = 0; let pending = false; let sb = '';
+    while (n > 0) { let digit = n % 10; if (digit === 0) { if (sb.length > 0) pending = true; } else { if (pending) { sb = '零' + sb; pending = false; } sb = d.charAt(digit) + units[pos] + sb; } n = Math.floor(n / 10); pos++; }
+    if (sb.indexOf('一十') === 0) sb = sb.substring(1);
+    return sb;
+  }
+  private integerToChinese(raw: string): string {
+    if (raw.length > 1 && raw.charAt(0) === '0') return this.digitsToChinese(raw);
+    let n = Number(raw); if (!isFinite(n)) return this.digitsToChinese(raw); if (n === 0) return '零'; if (n > 9999999999) return this.digitsToChinese(raw);
+    let groups: number[] = []; let x = n; while (x > 0) { groups.push(Math.floor(x % 10000)); x = Math.floor(x / 10000); }
+    let big = ['', '万', '亿']; let sb = '';
+    for (let i = groups.length - 1; i >= 0; i--) {
+      let g = groups[i];
+      if (g === 0) { if (sb.length > 0 && !sb.endsWith('零')) sb += '零'; continue; }
+      if (i < groups.length - 1 && g < 1000 && sb.length > 0 && !sb.endsWith('零')) sb += '零';
+      sb += this.sectionToChinese(g);
+      if (i < big.length) sb += big[i];
+    }
+    while (sb.endsWith('零')) sb = sb.substring(0, sb.length - 1);
+    return sb.length > 0 ? sb : '零';
+  }
+  private numberToChinese(raw: string): string {
+    if (raw.indexOf('.') >= 0) { let p = raw.split('.'); return this.integerToChinese(p[0]) + '点' + this.digitsToChinese(p[1]); }
+    return this.integerToChinese(raw);
+  }
+  private normalizeNumbersForTts(input: string): string {
+    let t = input;
+    t = t.replace(new RegExp('(\\d+(?:\\.\\d+)?)%', 'g'), (m: string, p1: string) => '百分之' + this.numberToChinese(p1));
+    t = t.replace(new RegExp('\\d+(?:\\.\\d+)?', 'g'), (m: string) => this.numberToChinese(m));
+    return t;
+  }
+  private speakReply(text: string): void {
+    if (!this.ttsEngine || !text) {
+      this.activeTtsRequestId = '';
+      // 连续模式下 TTS 启动失败 → 退出
+      if (this.continuousMode) {
+        this.stopContinuousMode('朗读启动失败，连续模式已停止');
+      } else {
+        this.phase = 'ready';
+      }
+      return;
+    }
+    let extra: Record<string, Object> = { 'speed': 1.0, 'volume': 2, 'pitch': 1, 'languageContext': 'zh-CN', 'audioType': 'pcm' };
+    let params: textToSpeech.SpeakParams = { requestId: 'tts-' + Date.now() + '-' + (this.seq++), extraParams: extra };
+    this.activeTtsRequestId = params.requestId;
+    try {
+      this.ttsEngine.speak(this.normalizeNumbersForTts(text), params);
+    } catch (e) {
+      this.activeTtsRequestId = '';
+      if (this.continuousMode) {
+        this.stopContinuousMode('朗读启动失败，连续模式已停止');
+      } else {
+        this.phase = 'ready';
+        this.status = '朗读启动失败，回复文字仍在手机上。';
+      }
+    }
+  }
+
+  // ---------- 连续对话（手机当音响）核心逻辑 ----------
+
+  private normalizeEchoText(input: string): string {
+    return String(input || '').toLowerCase().replace(/[\s，。！？、,.!?;；:："“”'‘’（）()\[\]【】]/g, '');
+  }
+
+  private lcsLength(a: string, b: string): number {
+    let prev: number[] = [];
+    for (let j = 0; j <= b.length; j++) prev.push(0);
+    for (let i = 1; i <= a.length; i++) {
+      let cur: number[] = [0];
+      for (let j = 1; j <= b.length; j++) {
+        if (a.charAt(i - 1) === b.charAt(j - 1)) cur.push(prev[j - 1] + 1);
+        else cur.push(Math.max(prev[j], cur[j - 1]));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  private isLikelySelfEcho(text: string): boolean {
+    if (!this.continuousLastTtsText || this.continuousLastTtsAt <= 0) return false;
+    let incoming = this.normalizeEchoText(text);
+    if (incoming.length < 4) return false;
+    // onComplete 可能早于实际播放结束，按回复长度动态延长回声保护窗口。
+    let guardMs = Math.max(15000, this.continuousLastTtsText.length * 700);
+    if (Date.now() - this.continuousLastTtsAt > guardMs) return false;
+    if (this.continuousLastTtsText.indexOf(incoming) >= 0) return true;
+    let common = this.lcsLength(incoming, this.continuousLastTtsText);
+    return common >= Math.max(4, Math.ceil(incoming.length * 0.7));
+  }
+
+  // 统一停止连续模式：关闭开关、递增 token、清理定时器、停止监听/采集/TTS、phase=ready
+  private stopContinuousMode(reason: string): void {
+    if (!this.continuousMode && this.continuousRunId === 0 && this.continuousTimer < 0 && !this.listening) {
+      // 已经不在连续模式且没有残留资源，只更新状态
+      if (this.phase === 'listening' || this.phase === 'recognizing' || this.phase === 'thinking' || this.phase === 'speaking') {
+        this.phase = 'ready';
+      }
+      this.status = reason;
+      return;
+    }
+    this.continuousMode = false;
+    this.continuousLastTtsText = '';
+    this.continuousLastTtsAt = 0;
+    this.continuousRunId++;           // 递增 token，让所有旧回调失效
+    this.continuousOpToken++;         // 递增操作令牌，让进行中的 sendToBridge/pollReply 结果被丢弃
+    if (this.continuousTimer >= 0) { clearTimeout(this.continuousTimer); this.continuousTimer = -1; }
+    // 停止监听和采集
+    if (this.listening) {
+      this.listening = false;
+      this.stopCapture();
+    }
+    // 无论 listening 与否，只要 ASR 引擎和 sessionId 存在就先清空再 cancel，
+    // 使旧的 ASR onComplete/onError 回调因 sessionId 不匹配而被忽略。
+    // 覆盖 listening=true（正常监听）和 listening=false（recognizing/thinking 等中间态）两种场景。
+    if (this.asrEngine) {
+      let sid = this.sessionId;
+      this.sessionId = '';
+      if (sid) {
+        try { this.asrEngine.cancel(sid); } catch (e) {}
+      }
+    }
+    // 停止 TTS
+    if (this.ttsEngine && this.activeTtsRequestId) {
+      try { this.ttsEngine.stop(); } catch (e) {}
+    }
+    this.activeTtsRequestId = '';
+    this.phase = 'ready';
+    this.status = reason;
+  }
+
+  // TTS 完成后延迟再开始监听（半双工：朗读结束后才听）
+  private scheduleContinuousResume(): void {
+    if ((this.pageDisposed || this.aiSuspended) || !this.continuousMode) return;
+    let runId = this.continuousRunId;
+    if (this.continuousTimer >= 0) { clearTimeout(this.continuousTimer); this.continuousTimer = -1; }
+    this.continuousTimer = setTimeout(() => {
+      this.continuousTimer = -1;
+      // 只有 token 未变、页面未销毁、模式仍开启时才进入下一轮
+      if ((this.pageDisposed || this.aiSuspended) || !this.continuousMode || this.continuousRunId !== runId) return;
+      this.startContinuousListen();
+    }, CONTINUOUS_RESUME_DELAY_MS);
+  }
+
+  // 开始一轮连续模式监听
+  private async startContinuousListen(): Promise<void> {
+    if ((this.pageDisposed || this.aiSuspended) || !this.continuousMode) return;
+    if (!this.asrEngine) { this.stopContinuousMode('识别引擎未就绪'); return; }
+    if (this.listening || this.phase === 'speaking' || this.phase === 'thinking' || this.phase === 'recognizing') return;
+    // 捕获本轮 runId，权限请求返回后校验
+    let runId = this.continuousRunId;
+    let ok = await this.ensureMicPermission();
+    // 权限请求返回后必须再次校验所有条件
+    if ((this.pageDisposed || this.aiSuspended) || !this.continuousMode || this.continuousRunId !== runId) return;
+    if (this.showSettings || this.showVocab) return;
+    if (this.listening || this.phase === 'speaking' || this.phase === 'thinking' || this.phase === 'recognizing') return;
+    if (!ok) { this.stopContinuousMode('需要麦克风权限，连续模式已停止'); return; }
+    // 重置本轮状态
+    this.transcript = ''; this.lastResult = ''; this.finalizedText = ''; this.sentTranscriptBaseline = '';
+    this.continuousFinishCalled = false;
+    this.continuousSilenceStart = 0;
+    this.continuousSpeechStart = 0;
+    this.continuousListenStart = Date.now();
+    this.continuousHasSpeech = false;
+    this.sessionId = 'xy' + Date.now();
+    this.listening = true;
+    this.phase = 'listening';
+    this.status = '【手机当音响】正在听…';
+    try {
+      let startExtra: Record<string, Object> = { 'maxAudioDuration': 120000 };
+      this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
+      this.pcmHead = 0; this.pcmCount = 0;
+      this.startMicFeed();
+    } catch (e) {
+      let err = e as BusinessError;
+      this.stopContinuousMode('开始识别失败:' + err.code + '，连续模式已停止');
+    }
+  }
+
+  // 用户开启连续模式
+  private async toggleContinuousMode(): Promise<void> {
+    if (this.continuousMode) {
+      // 已开启 → 用户关闭
+      this.stopContinuousMode('用户关闭了手机当音响');
+      return;
+    }
+    if (!this.ready || !this.asrEngine) { this.status = '识别引擎还没准备好'; return; }
+    if (this.showSettings || this.showVocab) return;
+    if (this.phase !== 'ready') { this.status = '请先结束当前操作再开启连续对话'; return; }
+    if (!this.token) { this.status = '首次使用请填写桥口令'; this.setUrl = this.bridge; this.showSettings = true; return; }
+    // 开启
+    this.continuousMode = true;
+    this.continuousRunId++;   // 新 token
+    this.status = '【手机当音响】已开启，正在开始听…';
+    this.startContinuousListen();
+  }
+
+  // ---------- 界面 ----------
+  @Builder
+  SettingsPanel() {
+    Column({ space: 12 }) {
+      Text('桥设置').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
+      Text('填写电脑端语音桥的地址和口令。USB 直连用 http://127.0.0.1:17890；局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。')
+        .fontSize(13).fontColor('#7E9C96').width('90%')
+      TextInput({ placeholder: 'https://192.168.31.64:17890', text: this.setUrl })
+        .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
+        .onChange((v: string) => { this.setUrl = v; })
+      TextInput({ placeholder: '口令（bridge.txt 第二行）', text: this.setToken })
+        .type(InputType.Password)
+        .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
+        .onChange((v: string) => { this.setToken = v; })
+      Text(this.status).fontSize(14).fontColor('#ECF5F2').width('90%')
+      Button('测试连接').fontSize(17).height(48).width('90%').backgroundColor('#164038').fontColor('#C3EFE4')
+        .onClick(() => { this.testBridgeSettings(); })
+      Row({ space: 10 }) {
+        Button('取消').fontSize(18).height(52).layoutWeight(1).backgroundColor('#164038').fontColor('#C3EFE4')
+          .onClick(() => { this.showSettings = false; })
+        Button('保存').fontSize(18).height(52).layoutWeight(1).backgroundColor('#3DD9B0').fontColor('#04251F')
+          .onClick(() => { this.saveBridgeSettings(); })
+      }.width('90%')
+    }.width('100%').margin({ top: 20 }).alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  VocabPanel() {
+    Column({ space: 10 }) {
+      Text('纠错词库（' + this.vocabRows.length + ' 条）').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
+      Text('识别错了 → 点文字改对 → 发送后自动记住；以后说同样的话直接出对的。只存本机。')
+        .fontSize(13).fontColor('#7E9C96').width('90%')
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '识别错的样子（≥2字）', text: this.newFrom }).fontSize(15).height(48).layoutWeight(1)
+          .backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
+          .onChange((v: string) => { this.newFrom = v; })
+        TextInput({ placeholder: '改成什么', text: this.newTo }).fontSize(15).height(48).layoutWeight(1)
+          .backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
+          .onChange((v: string) => { this.newTo = v; })
+      }.width('90%')
+      Button('新增词条').fontSize(17).height(48).width('90%').backgroundColor('#164038').fontColor('#C3EFE4')
+        .onClick(() => { this.addVocab(); })
+      Scroll() {
+        Column({ space: 8 }) {
+          if (this.vocabRows.length === 0) {
+            Text('还没有纠错词条。识别错了就点上面的文字改对，发送后会自动记住。').fontSize(14).fontColor('#7E9C96').width('90%')
+          }
+          ForEach(this.vocabRows, (r: VocabRow, idx: number) => {
+            Row({ space: 8 }) {
+              Text(r.from + '  →  ' + r.to).fontSize(16).fontColor('#ECF5F2').layoutWeight(1)
+              Button('删').fontSize(14).height(36).width(56).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+                .onClick(() => { this.removeVocab(idx); })
+            }.width('90%').padding(10).backgroundColor('#102622').borderRadius(12)
+          }, (r: VocabRow, idx: number) => r.from + '|' + idx + '|' + r.to)
+        }.width('100%').alignItems(HorizontalAlign.Center)
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto)
+      Text(this.status).fontSize(13).fontColor('#7E9C96').width('90%')
+      Row({ space: 10 }) {
+        Button('全部清空').fontSize(17).height(50).layoutWeight(1).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+          .onClick(() => { this.clearVocab(); })
+        Button('关闭').fontSize(17).height(50).layoutWeight(1).backgroundColor('#3DD9B0').fontColor('#04251F')
+          .onClick(() => { this.showVocab = false; })
+      }.width('90%').margin({ bottom: 8 })
+    }.width('100%').margin({ top: 16 }).alignItems(HorizontalAlign.Center)
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      Row({ space: 6 }) {
+        Button('AI 语音助手').fontSize(15).height(40).layoutWeight(1)
+          .backgroundColor('#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+        Button('USB 音响').fontSize(15).height(40).layoutWeight(1)
+          .backgroundColor('#142723').fontColor('#68ECC4')
+          .onClick(() => { this.openUsbAudioMode(); })
+      }.width('100%').height(50).padding(5).backgroundColor('#102622').borderRadius(15).margin({ bottom: 12 })
+
+      Text(this.message).fontSize(32).fontColor('#68ECC4').fontWeight(FontWeight.Bold).margin({ top: 0, bottom: 2 })
+      Text('AI的眼睛、耳朵、嘴巴都在这儿').fontSize(13).fontColor('#829B94').margin({ bottom: 12 })
+
+      if (this.showSettings) {
+        this.SettingsPanel()
+      } else if (this.showVocab) {
+        this.VocabPanel()
+      } else {
+        Text(this.status).fontSize(15).fontColor(this.statusColor()).textAlign(TextAlign.Center).maxLines(3)
+          .width('100%').margin({ top: 12, bottom: 8 })
+
+        Scroll(this.chatScroller) {
+          Column({ space: 10 }) {
+            if (this.canEditTranscript() && !this.continuousMode) {
+              TextArea({ placeholder: '说的话显示在这里，可修改…', text: this.transcript })
+                .fontSize(18).fontColor('#ECF5F2').placeholderColor('#829B94').caretColor('#68ECC4')
+                .width('100%').constraintSize({ minHeight: 54, maxHeight: 220 }).padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .backgroundColor('#142723').borderRadius(16).border({ width: 1, color: '#294C42' })
+                .enabled(this.ready)
+                .onChange((value: string) => {
+                  if (this.phase === 'ready' || this.phase === 'editing' || this.phase === 'listening') this.transcript = value;
+                })
+                .onClick(() => { if (this.listening) this.editSpeechText(); })
+            } else {
+              Text(this.transcriptDisplay()).fontSize(18).fontColor(this.transcript ? '#ECF5F2' : '#829B94')
+                .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .backgroundColor('#142723').borderRadius(16).border({ width: 1, color: '#294C42' })
+            }
+
+            Text(this.replyDisplay()).fontSize(18).fontColor(this.reply ? '#ECF5F2' : '#829B94')
+              .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 }).margin({ bottom: 12 })
+              .backgroundColor('#142723').borderRadius(16).border({ width: 1, color: '#294C42' })
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+
+        Row({ space: 8 }) {
+          if (this.showClearButton() && !this.continuousMode) {
+            Button('清除').fontSize(17).height('100%').width(96).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+              .enabled(this.ready).onClick(() => { this.clearSpeech(); })
+          }
+          Button(this.mainButtonText()).fontSize(21).height('100%').layoutWeight(1)
+            .backgroundColor(this.continuousMode ? '#F48C6C' : '#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+            .enabled(this.continuousMode || (this.ready && (this.phase === 'ready' || this.phase === 'listening' || this.phase === 'editing')))
+            .onClick(() => { this.onMainClick(); })
+        }.width('100%').height(78).margin({ top: 4 })
+
+        if (this.phase === 'ready' && !this.continuousMode) {
+          Row({ space: 10 }) {
+            Button('拍照给AI').fontSize(15).height(56).layoutWeight(1).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
+              .enabled(this.ready).onClick(() => { this.takePhoto('back'); })
+            Button('选文件发给AI').fontSize(15).height(56).layoutWeight(1.15).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
+              .enabled(this.ready).onClick(() => { this.pickFileAndSend(); })
+            Button('词库').fontSize(15).height(56).layoutWeight(0.65).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
+              .onClick(() => { this.stopContinuousMode('打开词库'); this.vocabRows = this.loadVocab(); this.showVocab = true; })
+          }.width('100%').margin({ top: 12 })
+        }
+
+        Text('小逸语音助手 · 鸿蒙版 2.1.0\nAI 语音助手 / USB 音响双模式\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+          .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
+          .onClick(() => { this.stopContinuousMode('打开设置'); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
+      }
+    }
+    .width('100%').height('100%').padding(20).backgroundColor('#0B1816')
+  }
+}

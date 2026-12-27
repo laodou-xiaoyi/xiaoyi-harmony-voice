@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "microphone_reason",
+      "value": "需要用麦克风来听你说话"
+    },
+    {
+      "name": "module_desc",
+      "value": "小逸语音助手鸿蒙版（含 USB 音响模式）"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "AI 语音助手与 USB 双向音频桥双模式"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "小逸"
+    }
+  ]
+}

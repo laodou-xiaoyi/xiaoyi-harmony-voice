@@ -1,0 +1,12 @@
+{
+  "host": "127.0.0.1",
+  "port": 17890,
+  "token": "请改成至少32位随机口令",
+  "debug": false,
+  "standalone": true,
+  "codebuddyModel": "deepseek-v4.1-flash",
+  "codebuddyEffort": "minimal",
+  "codebuddyCwd": "",
+  "tlsCert": "",
+  "tlsKey": ""
+}

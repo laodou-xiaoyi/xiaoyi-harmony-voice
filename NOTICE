@@ -1,0 +1,16 @@
+小逸鸿蒙双模式（AI 语音助手 + USB 音响）
+小逸语音桥
+Copyright 2026 逸穹工作室
+作者：老豆、小逸
+
+本项目以 Apache License 2.0 开源。
+
+第三方组件说明：
+
+- 鸿蒙应用基于 OpenHarmony 示例工程结构（Apache License 2.0）修改。
+- sherpa-onnx AAR 用于安卓端本地语音识别，遵循其上游许可（Apache License 2.0）。
+- classic-level（MIT License）用于读取 DSH 当前会话选择。
+- NumPy（BSD-3-Clause）与 PyAudioWPatch（MIT License）用于 Windows USB 音频桥。
+- VB-CABLE 是 VB-Audio Software 的第三方捐赠软件（https://vb-audio.com/Cable/），本仓库不分发其安装包；安装脚本只从官方来源下载并校验签名。
+- HDC、ADB 等平台工具由各自项目提供，本仓库默认不提交其二进制文件。
+- WorkBuddy、CodeBuddy、DSH、ChatGPT/Codex、豆包、Qoder、微信等名称与商标归各自权利人所有；本项目仅做本机输入/读取适配。
