@@ -20,6 +20,7 @@ import { createUiaClient } from "./uia_client.js"
 import { watchUiaReply, doubaoFocusedSnapshotOk } from "./reply_engine.js"
 import { findNewDoubaoComposerImages, findNewDoubaoComposerFile } from "./doubao_reply_extract.js"
 import { findNewImages, findNewFileCards } from "./attachment_verify.js"
+import { isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
 import { askCodebuddy, resolveCodebuddyEntry, DEFAULT_SYSTEM_PROMPT } from "./codebuddy_backend.js"
 
 export const name = "xiaoyi-voice-bridge"
@@ -1136,6 +1137,20 @@ export function apply(ctx, config) {
               rememberHttpDedupe(dedupeKey, fingerprint, 200, acceptedBody)
               sendJson(res, 200, acceptedBody)
               return
+            }
+            if (targetProfile && targetProfile.reply && targetProfile.reply.strategy === "chatgpt-desktop" && t.hwnd > 0) {
+              try {
+                const pre = await uia.snapshot({ hwnd: t.hwnd })
+                if (pre && pre.ok === true && isChatGptDesktopGenerating(pre)) {
+                  sendJson(res, 409, {
+                    ok: false,
+                    state: "error",
+                    code: "TARGET_BUSY",
+                    error: "ChatGPT / Codex 正在回答或执行任务，请等它结束后再说，或切到 WorkBuddy / DeepSeek / 豆包。",
+                  })
+                  return
+                }
+              } catch {}
             }
             if (targetProfile && targetProfile.reply && (targetProfile.reply.strategy === "qoder" || targetProfile.reply.strategy === "baseline-diff") && t.hwnd > 0) {
               try { baseline = await uia.snapshot({ hwnd: t.hwnd }) } catch (err) { baseline = null }

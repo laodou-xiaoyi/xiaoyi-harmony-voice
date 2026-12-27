@@ -1,10 +1,10 @@
-// Standalone dictation endpoint tests on 127.0.0.1:17891 with a stub injector.
+// Standalone dictation endpoint tests on 127.0.0.1:17898 with a stub injector.
 // Run: node test-dictation.mjs   (no real keyboard input is sent by this test)
 import http from "node:http"
 import assert from "node:assert/strict"
 import { createDictationService } from "./dictation.js"
 
-const PORT = 17891
+const PORT = 17898
 const TOKEN = "dictation-unit-test-token"
 const secretText = "密秘听写标记，测试。\n第二行！"
 const calls = []
