@@ -1,0 +1,17 @@
+标题
+把手机变成电脑的麦克风和喇叭｜开源小工具
+
+正文
+只保留两个核心功能的一套应用：
+
+① AI 语音助手，手机本地语音识别 + 系统朗读，电脑端语音桥转发给 WorkBuddy、DeepSeek、豆包等桌面端再回传朗读；手机还能当电脑听写输入，直接写进 Word、WPS、记事本、表格单元格。
+
+② USB 音响，一根线当虚拟麦克风和扬声器，VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。
+
+测试版，WorkBuddy / DeepSeek / 豆包已真机验证，源码开源。
+
+项目主页
+https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
+
+话题
+#开源项目 #鸿蒙 #安卓 #AI工具 #效率工具 #语音助手 #桌面端

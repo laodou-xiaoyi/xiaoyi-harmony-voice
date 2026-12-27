@@ -1,0 +1,11 @@
+标题
+一个应用只留两个功能：AI 语音助手 + USB 音响
+
+正文
+逸穹工作室开源项目：手机本地语音识别与系统朗读，电脑端一个独立语音桥连 WorkBuddy、DeepSeek、豆包；一根 USB 线还能把手机变成电脑的麦克风和喇叭，不走 WiFi。当前测试版，已真机验证，源码在 GitHub。
+
+源码与安装包
+https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
+
+话题
+#鸿蒙 #安卓应用 #开源项目 #AI语音助手 #USB音响 #效率工具

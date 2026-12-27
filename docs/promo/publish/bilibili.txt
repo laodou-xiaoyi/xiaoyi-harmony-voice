@@ -1,0 +1,20 @@
+标题
+只留两个功能的鸿蒙/安卓应用：AI 语音助手 + USB 音响（开源测试版）
+
+简介
+逸穹工作室（Elyrium）开源项目，作者老豆、小逸。应用只保留两个核心功能：AI 语音助手与 USB 音响。
+
+语音助手用手机本地识别和系统朗读，电脑端独立语音桥转发给 WorkBuddy、DSH/DeepSeek、豆包、ChatGPT/Codex 桌面端、Qoder 等，回复回传手机朗读；也可作电脑听写输入写入 Word、WPS、记事本、表格单元格。
+
+USB 音响模式通过 USB 线当虚拟麦克风与扬声器，电脑端 VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。
+
+当前测试版：WorkBuddy、DeepSeek、豆包已真机验证；ChatGPT/Codex 桌面端为文字通道；图片发送目前由豆包通道支持。
+
+源码
+https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
+
+宣传主页
+https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
+
+话题
+#开源 #鸿蒙 #安卓开发 #AI语音助手 #USB音响 #效率工具
