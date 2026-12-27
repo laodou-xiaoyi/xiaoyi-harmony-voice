@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Local HTTP bridge between the Xiaoyi Android voice app on the P30 and any AI client or editable text box on Windows.",
+  "author": "逸穹工作室（Elyrium）｜老豆、小逸",
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json",

@@ -1,6 +1,6 @@
 # 小逸鸿蒙双模式（AI 语音助手 + USB 音响）
 
-**逸穹工作室**  
+**逸穹工作室（Elyrium）**  
 **作者：老豆、小逸**
 
 把安卓/鸿蒙手机变成电脑的“AI 语音入口 + 外接麦克风/扬声器”的开源实验项目。
@@ -124,4 +124,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
 
 ## 开源许可
 
-本项目以 **Apache License 2.0** 开源，版权归 **逸穹工作室（老豆、小逸）** 所有。第三方组件与外部软件许可见 [NOTICE](NOTICE)。
+本项目以 **Apache License 2.0** 开源，版权归 **逸穹工作室（Elyrium）**（作者：老豆、小逸）所有。第三方组件与外部软件许可见 [NOTICE](NOTICE)。
