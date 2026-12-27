@@ -4,7 +4,8 @@ param(
   [string]$BridgeUrl,
   [string]$BridgeToken,
   [int]$VoicePort = 0,
-  [switch]$SkipModels
+  [switch]$SkipModels,
+  [switch]$SkipInstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,9 +39,18 @@ if ($VoicePort -le 0) { $VoicePort = if ($cfg -and $cfg.port) { [int]$cfg.port }
 if (-not $BridgeToken -and $cfg) { $BridgeToken = [string]$cfg.token }
 if (-not $BridgeUrl) { $BridgeUrl = "http://127.0.0.1:$VoicePort" }
 
-Write-Output "Installing Android APK on $serial ..."
-& $adb -s $serial install -r $Apk
-if ($LASTEXITCODE -ne 0) { throw "adb install failed." }
+if (-not $SkipInstall) {
+  Write-Output "Installing Android APK on $serial ..."
+  $remoteApk = "/data/local/tmp/xiaoyi-install.apk"
+  & $adb -s $serial push $Apk $remoteApk
+  if ($LASTEXITCODE -ne 0) { throw "adb push APK failed." }
+  Write-Output "If the phone shows a Huawei/Android install confirmation, tap Continue and enter the lock-screen password."
+  & $adb -s $serial shell pm install -r -t $remoteApk
+  if ($LASTEXITCODE -ne 0) { throw "pm install failed." }
+  & $adb -s $serial shell rm -f $remoteApk | Out-Null
+} else {
+  Write-Output "Skipping APK install because -SkipInstall was set."
+}
 
 $remoteFiles = "/sdcard/Android/data/cn.xiaoyi.voice/files"
 & $adb -s $serial shell mkdir -p $remoteFiles | Out-Null
