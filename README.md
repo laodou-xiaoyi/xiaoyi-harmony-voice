@@ -10,6 +10,7 @@
 - 52 秒竖屏短片：[xiaoyi-voice-promo-52s.mp4](docs/promo/xiaoyi-voice-promo-52s.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
 - 发布文案与素材索引：[docs/promo/publish/README.md](docs/promo/publish/README.md)
+- 整包发布素材：[xiaoyi-promo-publish-kit-v2.1.0.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.0/xiaoyi-promo-publish-kit-v2.1.0.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成分镜与平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面。
 
 同一套应用只保留两个功能：

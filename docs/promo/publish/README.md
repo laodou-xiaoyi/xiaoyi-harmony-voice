@@ -8,6 +8,7 @@
 - 源码仓库：<https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice>
 - 发布页：<https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.0>
 - 短片直链：<https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.0/xiaoyi-voice-promo-52s.mp4>
+- 整包素材下载：<https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.0/xiaoyi-promo-publish-kit-v2.1.0.zip>
 
 ## 视频与封面
 
