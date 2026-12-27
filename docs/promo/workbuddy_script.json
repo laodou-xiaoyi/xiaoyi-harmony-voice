@@ -1,0 +1,124 @@
+{
+  "title": "只留两个功能的鸿蒙应用：AI 语音助手 + USB 音响",
+  "tagline": "一个应用只留两个核心功能：让手机开口说话，也能当电脑的麦克风和喇叭。",
+  "scenes": [
+    {
+      "start": 0,
+      "duration": 5,
+      "on_screen": "只留两个核心功能",
+      "voiceover": "手机就做两件事：AI 语音助手，和 USB 音响。别的都砍掉。",
+      "visual": "手机竖屏特写，顶部两个按钮“AI 语音助手 / USB 音响”依次被手指点击，按钮高亮；背景是深色科技感桌面，镜头轻微推近。"
+    },
+    {
+      "start": 5,
+      "duration": 6,
+      "on_screen": "逸穹工作室 开源项目",
+      "voiceover": "这是逸穹工作室的开源项目，作者老豆和小逸，一套安卓和鸿蒙都能跑的应用。",
+      "visual": "项目名与 GitHub 仓库页快速划过，叠字幕“逸穹工作室 Elyrium / 老豆 · 小逸”；随后切到手机桌面图标被点开。"
+    },
+    {
+      "start": 11,
+      "duration": 6,
+      "on_screen": "本地识别 系统朗读",
+      "voiceover": "语音助手全程在手机本地做语音识别和系统朗读，说一句，它就能回应一句。",
+      "visual": "手机麦克风波形随说话跳动，屏幕出现识别出的文字并逐字上屏，接着系统朗读时出现声波图标；画面不出现任何云端字样。"
+    },
+    {
+      "start": 17,
+      "duration": 6,
+      "on_screen": "一个语音桥 连多个AI",
+      "voiceover": "电脑端一个独立语音桥，转发给 WorkBuddy、DeepSeek、豆包，回复再传回手机朗读。",
+      "visual": "分屏：左边手机说话，中间一条“语音桥”光带穿过，右边桌面端窗口依次亮起 WorkBuddy、DeepSeek、豆包图标，回复文字沿光带回流到手机。"
+    },
+    {
+      "start": 23,
+      "duration": 6,
+      "on_screen": "手机当电脑听写输入",
+      "voiceover": "手机还能当电脑听写输入，说的话直接写进 Word、WPS、记事本和表格单元格。",
+      "visual": "手机说话，电脑屏幕上的 Word 文档光标跟随输入；快速切换 WPS、记事本、表格单元格三个可编辑框，文字实时落下。"
+    },
+    {
+      "start": 29,
+      "duration": 6,
+      "on_screen": "一根线 变成音响",
+      "voiceover": "USB 音响模式，一根线让手机变成电脑的虚拟麦克风和扬声器。",
+      "visual": "USB 线插入手机特写，电脑系统音量条与麦克风电平同时跳动；播放音乐时喇叭图标亮起，说话时输入电平跳起，双向标注。"
+    },
+    {
+      "start": 35,
+      "duration": 6,
+      "on_screen": "不走WiFi 只走线",
+      "voiceover": "电脑端用 VB-CABLE 加 WASAPI 回环，安卓走 ADB、鸿蒙走 HDC 反向端口，完全不靠 WiFi。",
+      "visual": "技术示意图：手机—USB线—电脑，两条通道分别标“ADB / HDC 反向端口”与“VB-CABLE + WASAPI 回环”；WiFi 图标被打上斜杠。"
+    },
+    {
+      "start": 41,
+      "duration": 7,
+      "on_screen": "测试版 已真机验证",
+      "voiceover": "现在是测试版，WorkBuddy、DeepSeek、豆包已真机验证，源码在 GitHub，欢迎来试。",
+      "visual": "手机实机演示一镜到底，叠“测试版”角标；随后出现 GitHub 地址文字与二维码，画面定格在项目 Logo 与“Elyrium 逸穹工作室”。"
+    }
+  ],
+  "platforms": {
+    "douyin": {
+      "title": "一个应用只留两个功能：AI 语音助手 + USB 音响",
+      "caption": "逸穹工作室开源项目：手机本地语音识别与系统朗读，电脑端一个独立语音桥连 WorkBuddy、DeepSeek、豆包；一根 USB 线还能把手机变成电脑的麦克风和喇叭，不走 WiFi。当前测试版，已真机验证，源码在 GitHub。",
+      "hashtags": [
+        "#鸿蒙",
+        "#安卓应用",
+        "#开源项目",
+        "#AI语音助手",
+        "#USB音响",
+        "#效率工具"
+      ]
+    },
+    "xiaohongshu": {
+      "title": "把手机变成电脑的麦克风和喇叭｜开源小工具",
+      "caption": "只保留两个核心功能的一套应用：①AI 语音助手，手机本地语音识别 + 系统朗读，电脑端语音桥转发给 WorkBuddy、DeepSeek、豆包等桌面端再回传朗读；手机还能当电脑听写输入，直接写进 Word、WPS、记事本、表格单元格。②USB 音响，一根线当虚拟麦克风和扬声器，VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。测试版，WorkBuddy/DeepSeek/豆包已真机验证，源码开源。",
+      "hashtags": [
+        "#开源项目",
+        "#鸿蒙",
+        "#安卓",
+        "#AI工具",
+        "#效率工具",
+        "#语音助手",
+        "#桌面端"
+      ]
+    },
+    "bilibili": {
+      "title": "只留两个功能的鸿蒙/安卓应用：AI 语音助手 + USB 音响（开源测试版）",
+      "caption": "逸穹工作室（Elyrium）开源项目，作者老豆、小逸。应用只保留两个核心功能：AI 语音助手与 USB 音响。语音助手用手机本地识别和系统朗读，电脑端独立语音桥转发给 WorkBuddy、DSH/DeepSeek、豆包、ChatGPT/Codex 桌面端、Qoder 等，回复回传手机朗读；也可作电脑听写输入写入 Word、WPS、记事本、表格单元格。USB 音响模式通过 USB 线当虚拟麦克风与扬声器，电脑端 VB-CABLE + WASAPI 回环，安卓 ADB、鸿蒙 HDC 反向端口，不走 WiFi。当前测试版：WorkBuddy、DeepSeek、豆包已真机验证；ChatGPT/Codex 桌面端为文字通道；图片发送目前由豆包通道支持。源码：https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "hashtags": [
+        "#开源",
+        "#鸿蒙",
+        "#安卓开发",
+        "#AI语音助手",
+        "#USB音响",
+        "#效率工具"
+      ]
+    },
+    "weibo": {
+      "title": "开源：只留两个功能的鸿蒙/安卓应用，AI 语音助手 + USB 音响",
+      "caption": "逸穹工作室（Elyrium）发布测试版：一套应用只保留 AI 语音助手与 USB 音响。语音助手本地识别、系统朗读，电脑端独立语音桥转发 WorkBuddy、DeepSeek、豆包等桌面端并回传朗读，还能当电脑听写输入；USB 音响用一根线把手机变成虚拟麦克风与扬声器，走 ADB/HDC 反向端口，不走 WiFi。源码已开源，欢迎试用反馈。https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "hashtags": [
+        "#开源项目",
+        "#鸿蒙",
+        "#AI语音助手",
+        "#USB音响",
+        "#效率工具"
+      ]
+    },
+    "youtube_shorts": {
+      "title": "Two functions only: AI voice assistant + USB speaker (HarmonyOS/Android, open source)",
+      "caption": "Elyrium Studio's open-source app keeps just two core features. AI Voice Assistant: on-device speech recognition and system TTS on the phone, plus a standalone desktop voice bridge that forwards to WorkBuddy, DeepSeek, Doubao and more, then speaks the reply back. It also works as desktop dictation into Word, WPS, Notepad and spreadsheet cells. USB Speaker mode turns the phone into a virtual mic and speaker over a USB cable — VB-CABLE + WASAPI loopback on PC, ADB reverse port on Android, HDC on HarmonyOS, no WiFi. Beta build; WorkBuddy, DeepSeek and Doubao verified on real devices. Source: https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice",
+      "hashtags": [
+        "#opensource",
+        "#HarmonyOS",
+        "#Android",
+        "#AIVoiceAssistant",
+        "#USBAudio",
+        "#Productivity"
+      ]
+    }
+  }
+}

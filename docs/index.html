@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>小逸鸿蒙双模式 · AI 语音助手 + USB 音响 | Elyrium</title>
+  <meta name="description" content="逸穹工作室（Elyrium）开源项目：一套安卓/鸿蒙应用，只保留两个核心功能——AI 语音助手与 USB 音响。手机本地识别朗读，电脑语音桥连接 WorkBuddy、DeepSeek、豆包；一根 USB 线让手机变成电脑虚拟麦克风与扬声器。">
+  <meta property="og:title" content="小逸鸿蒙双模式 · AI 语音助手 + USB 音响">
+  <meta property="og:description" content="逸穹工作室 Elyrium 开源测试版。一个语音桥连接多个 AI，一根 USB 线把手机变成电脑麦克风和喇叭。">
+  <meta property="og:image" content="promo/cover_16x9.png">
+  <meta property="og:type" content="website">
+  <style>
+    :root{--bg:#0b1816;--panel:#102622;--panel2:#142723;--green:#68ecc4;--warm:#f48c6c;--text:#ecf5f2;--muted:#829b94;--border:#294c42}
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(900px 600px at 10% 0,#12352d 0,transparent 65%),radial-gradient(700px 600px at 100% 100%,#352117 0,transparent 60%),var(--bg);color:var(--text);font-family:"Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;line-height:1.65}
+    a{color:var(--green);text-decoration:none}
+    .wrap{max-width:1120px;margin:auto;padding:28px 20px 60px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-bottom:22px;border-bottom:1px solid var(--border)}
+    .brand{font-weight:800;color:var(--green);font-size:18px}
+    .tag{color:var(--muted);font-size:13px}
+    .hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(280px,.85fr);gap:38px;align-items:center;padding:46px 0 38px}
+    .badge{display:inline-block;padding:6px 14px;border:1px solid var(--green);border-radius:999px;color:var(--green);font-size:13px;font-weight:700}
+    h1{font-size:clamp(36px,5vw,62px);line-height:1.12;margin:18px 0 14px}
+    h1 em{font-style:normal;color:var(--green);display:block}
+    .lead{color:#b9cdc7;font-size:18px;max-width:640px}
+    .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+    .btn{padding:13px 20px;border-radius:12px;font-weight:800;border:1px solid var(--border);background:var(--panel);color:var(--text)}
+    .btn.primary{background:var(--green);color:#061b17;border-color:transparent}
+    .btn.warm{background:var(--warm);color:#1a0d09;border-color:transparent}
+    .video-card{background:#07110f;border:1px solid var(--border);border-radius:28px;padding:14px;box-shadow:0 22px 70px rgba(0,0,0,.45)}
+    video{display:block;width:100%;max-height:720px;border-radius:20px;background:#000}
+    .video-note{color:var(--muted);font-size:12px;text-align:center;margin:10px 4px 2px}
+    .section{padding:34px 0;border-top:1px solid var(--border)}
+    h2{font-size:30px;margin:0 0 10px}
+    .muted{color:var(--muted)}
+    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:22px}
+    .card{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:20px}
+    .card h3{margin:0 0 8px;color:var(--green);font-size:19px}
+    .card p{margin:0;color:#c7d8d3;font-size:15px}
+    .checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+    .checks span{border:1px solid var(--border);background:var(--panel2);padding:6px 11px;border-radius:999px;font-size:13px}
+    .downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:20px}
+    .download{display:block;background:var(--panel);border:1px solid var(--green);border-radius:18px;padding:20px;color:var(--text)}
+    .download strong{display:block;color:var(--green);font-size:20px}
+    footer{border-top:1px solid var(--border);padding-top:24px;color:var(--muted);font-size:14px}
+    @media(max-width:820px){.hero{grid-template-columns:1fr}.grid{grid-template-columns:1fr}.downloads{grid-template-columns:1fr}video{max-height:640px}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">小逸鸿蒙双模式</div>
+    <div class="tag">逸穹工作室（Elyrium）｜老豆、小逸</div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <span class="badge">开源测试版 · Apache-2.0</span>
+        <h1>一个应用<em>只留两个功能</em></h1>
+        <p class="lead">AI 语音助手 + USB 音响。手机本地识别与系统朗读，电脑端一个独立语音桥连接 WorkBuddy、DeepSeek、豆包等 AI；一根 USB 线，还能让手机变成电脑的虚拟麦克风和扬声器。</p>
+        <div class="checks">
+          <span>鸿蒙 + 安卓</span><span>WorkBuddy / DeepSeek / 豆包</span><span>手机电脑听写</span><span>USB 虚拟声卡</span><span>不走 WiFi</span>
+        </div>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice">GitHub 源码</a>
+          <a class="btn warm" href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.0">下载测试版</a>
+          <a class="btn" href="promo/xiaoyi-voice-promo-52s.mp4" download>下载宣传短片</a>
+        </div>
+      </div>
+      <div class="video-card">
+        <video controls playsinline poster="promo/cover_vertical.png">
+          <source src="promo/xiaoyi-voice-promo-52s.mp4" type="video/mp4">
+        </video>
+        <div class="video-note">52 秒竖屏宣传片 · 1080×1920 · 中文配音与字幕</div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>两个模式，来回切换</h2>
+      <p class="muted">顶部保留“AI 语音助手 / USB 音响”两个按钮，原来的滑动开关取消。</p>
+      <div class="grid">
+        <div class="card">
+          <h3>AI 语音助手</h3>
+          <p>手机本地语音识别 + 系统朗读；电脑端独立语音桥把文字送进 WorkBuddy、DeepSeek、豆包、ChatGPT/Codex 桌面端、Qoder 等，并把回复带回手机。</p>
+        </div>
+        <div class="card">
+          <h3>手机当电脑听写</h3>
+          <p>把光标放进 Word、WPS、记事本、文本编辑器或表格单元格，语音转出的文字直接写入当前光标；普通编辑框只写入、不自动回车。</p>
+        </div>
+        <div class="card">
+          <h3>USB 音响 / 虚拟声卡</h3>
+          <p>手机麦克风通过 USB 上传电脑，电脑声音回传手机扬声器。电脑端使用 VB-CABLE 与 WASAPI 回环，安卓走 ADB、鸿蒙走 HDC，不走 WiFi。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>真机验证状态</h2>
+      <div class="checks">
+        <span>鸿蒙 2.1.0 真机通过</span><span>安卓 2.1.0 真机通过</span><span>WorkBuddy 端到端通过</span><span>DeepSeek 独立桥通过</span><span>豆包文字 + 图片通过</span><span>ChatGPT/Codex 文字通道</span><span>Notepad 听写通过</span><span>VB-CABLE 660Hz 回环通过</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>下载安装</h2>
+      <div class="downloads">
+        <a class="download" href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.0/xiaoyi-android-2.1.0-debug.apk">
+          <strong>安卓测试 APK</strong>
+          约 61 MB · 调试签名测试包 · 需要按文档推送语音模型和 bridge.txt
+        </a>
+        <a class="download" href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.0/xiaoyi-harmony-2.1.0.hap">
+          <strong>鸿蒙安装 HAP</strong>
+          小逸鸿蒙 2.1.0 · 通过 HDC 安装
+        </a>
+      </div>
+      <p class="muted" style="margin-top:16px">完整安装、打包、模型目录和故障排查见仓库 <a href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/blob/main/docs/安装与打包说明.md">安装与打包说明</a>。</p>
+    </section>
+  </main>
+
+  <footer>
+    逸穹工作室（Elyrium）｜作者：老豆、小逸 · Apache License 2.0<br>
+    <a href="https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice">github.com/laodou-xiaoyi/xiaoyi-harmony-voice</a>
+  </footer>
+</div>
+</body>
+</html>

@@ -47,3 +47,7 @@ dist/
 /*.png
 /*.json
 *.log
+
+# Local promo generation intermediates
+promo/assets/
+promo/output/

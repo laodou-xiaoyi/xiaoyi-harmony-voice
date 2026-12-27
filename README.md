@@ -5,6 +5,12 @@
 
 把安卓/鸿蒙手机变成电脑的“AI 语音入口 + 外接麦克风/扬声器”的开源实验项目。
 
+## 宣传短片与公开主页
+
+- 52 秒竖屏短片：[xiaoyi-voice-promo-52s.mp4](docs/promo/xiaoyi-voice-promo-52s.mp4)
+- 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
+- 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成分镜与平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面。
+
 同一套应用只保留两个功能：
 
 1. **AI 语音助手**：手机本地语音识别/朗读，通过电脑端“小逸语音桥”把文字送进 WorkBuddy、DSH/DeepSeek、ChatGPT/Codex 桌面端、豆包、Qoder 等 AI 软件，并把回复取回手机朗读。
@@ -28,6 +34,8 @@
 | ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
 | Qoder CN / 微信 | 沿用已验证的 UIA 通道与安全规则 |
 | Word / WPS / 记事本 / 文本编辑器 / 表格单元格 | 通用可编辑框写入已实测：文字准确注入，不自动回车，不读取回复 |
+
+图片发送支持范围：**豆包工作**已实测通过；**DSH 插件模式**支持图片/文件；ChatGPT/Codex 桌面端与独立 WorkBuddy/DeepSeek 通道目前仅支持文字。
 
 详细记录见 [AI 客户端实测记录](docs/AI客户端实测记录_2026-12-27.md) 与 [双模式整合验收记录](docs/双模式整合验收记录_2026-12-27.md)。
 
