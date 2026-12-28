@@ -15,7 +15,7 @@
 
 | 客户端 | 通道 | 状态 |
 |---|---|---|
-| WorkBuddy AI | `codebuddy-cli`（CodeBuddy CLI，默认 `deepseek-v4.1-flash`） | 已实测 |
+| WorkBuddy AI | `uia` 桌面窗口 SendInput + 本地会话 JSONL 读取回复（默认走当前桌面聊天/免费模型） | 已实测 |
 | DSH / DeepSeek | DSH 插件模式为 `dsh-api`；独立模式走 CodeBuddy CLI DeepSeek | 已实测 |
 | 豆包工作 | `uia` + 专用提取器 | 已实测 |
 | ChatGPT / Codex 桌面端 | `uia` + ProseMirror 焦点 + 专用提取器 | 已验证 |
@@ -24,6 +24,8 @@
 | Word / WPS / 文本编辑器 / 表格单元格 | 通用 `uia` 可编辑框 | 已实测 Notepad；只写入，不自动回车，不读取回复 |
 
 其他网页 AI 可在 `profiles.local.json` 补充规则；未验证的网页配置默认禁止自动发送。
+
+图片/文件附件：豆包工作、DSH 插件、WorkBuddy 桌面端、ChatGPT/Codex 桌面端已接通；WorkBuddy 桌面端通过安全剪贴板粘贴并盲发、从本地会话读回复；ChatGPT/Codex 桌面端通过 UIA 校验附件节点后发送，并按图片模式提取回复。WorkBuddy 的文件和“选文件发图片”已完成端到端实测。
 
 ## 独立运行
 
@@ -41,7 +43,7 @@ node standalone.mjs
 
 也可以使用 `start_voice_bridge.ps1` 自动生成随机 token、后台启动并写日志。
 
-WorkBuddy/DeepSeek CLI 后端要求本机已安装并登录 CodeBuddy CLI。默认入口：
+WorkBuddy 桌面端默认直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复；不再默认转交 CLI。读取时只认本次发送后新增的真实用户消息，忽略 `<cb_summary>` 上下文摘要和早于本次监听的旧消息，避免串到别的会话或上一轮回复。DeepSeek 独立模式仍走 CodeBuddy CLI，默认入口：
 `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\bin\codebuddy`，
 也可在配置中用 `codebuddyEntry` 指定。
 

@@ -14,7 +14,7 @@ const DEFAULT_REPLY = {
   strategy: "baseline-diff",
   pollMs: 300,
   stablePolls: 3,
-  timeoutMs: 90000,
+  timeoutMs: 420000,
   questionPrefixRegex: /^(你|我|You|Me|User|助手)\s*[:：]\s*/i,
   generatingRegex: /^(正在思考|正在生成|正在回答|思考中|生成中|正在输入|正在工作中|正在执行)$/,
   generatingButtonRegex: /^(停止|停止生成|停止回答|取消生成|停止执行)$/,

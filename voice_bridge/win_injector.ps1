@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -52,10 +53,10 @@ public static class XiaoyiDictationInjector
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr hMem);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalFree(IntPtr hMem);
-    [DllImport("ole32.dll", SetLastError = true)] static extern IntPtr OleDuplicateData(IntPtr hSrc, uint cfFormat, uint uiFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint RegisterClipboardFormat(string lpszFormat);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern int GetClipboardFormatName(uint format, StringBuilder lpszFormatName, int cchMaxCount);
 
-    class ClipItem { public uint Format; public byte[] Data; public IntPtr Handle; }
+    class ClipItem { public uint Format; public byte[] Data; }
 
     public static IntPtr GetNativeFocusHwnd(uint threadId)
     {
@@ -68,9 +69,34 @@ public static class XiaoyiDictationInjector
     public static bool NativeWindowVisible(IntPtr hwnd) { try { return IsWindowVisible(hwnd); } catch { return false; } }
     public static bool NativeWindowEnabled(IntPtr hwnd) { try { return IsWindowEnabled(hwnd); } catch { return false; } }
 
-    // Snapshot every currently enumerable clipboard format as raw HGLOBAL bytes.
-    // If any format is not a readable HGLOBAL (e.g. bitmap/GDI handle), fail BEFORE
-    // touching the clipboard, so the caller can refuse to write without data loss.
+    // Only copy well-known HGLOBAL clipboard formats. Never call GlobalSize/Lock
+    // on GDI handles (CF_BITMAP/CF_PALETTE/CF_ENHMETAFILE) or OLE private objects:
+    // doing so can corrupt the PowerShell heap (0xc0000374) and kill the injector.
+    static bool IsSafeClipboardFormat(uint format, string name)
+    {
+        switch (format)
+        {
+            case 1:   // CF_TEXT
+            case 7:   // CF_OEMTEXT
+            case 8:   // CF_DIB
+            case 13:  // CF_UNICODETEXT
+            case 15:  // CF_HDROP
+            case 16:  // CF_LOCALE
+            case 17:  // CF_DIBV5
+                return true;
+        }
+        if (format < 0xC000) return false;
+        string n = (name ?? "").ToLowerInvariant();
+        return n == "html format" || n == "png" || n == "image/png" ||
+               n == "jfif" || n == "image/jpeg" || n == "gif" || n == "image/gif" ||
+               n == "rich text format" || n == "rtf" ||
+               n == "filenamew" || n == "filename" ||
+               n == "uniformresourcelocatorw" || n == "uniformresourcelocator" ||
+               n == "sourceurl" || n == "text/html" || n == "text/plain" || n == "text/uri-list";
+    }
+
+    // Snapshot safe clipboard formats as raw HGLOBAL bytes. Unknown/OLE/GDI
+    // formats are skipped rather than passed to GlobalSize (the crash source).
     static bool SnapshotClipboard(out List<ClipItem> items)
     {
         items = new List<ClipItem>();
@@ -80,29 +106,24 @@ public static class XiaoyiDictationInjector
             uint f = 0;
             while ((f = EnumClipboardFormats(f)) != 0)
             {
+                string fmtName = "";
+                if (f >= 0xC000)
+                {
+                    StringBuilder nb = new StringBuilder(256);
+                    int nlen = GetClipboardFormatName(f, nb, nb.Capacity);
+                    if (nlen > 0) fmtName = nb.ToString();
+                }
+                if (!IsSafeClipboardFormat(f, fmtName)) continue;
                 IntPtr h = GetClipboardData(f);
-                if (h == IntPtr.Zero) return false;
+                if (h == IntPtr.Zero) continue;
                 UIntPtr szp = GlobalSize(h);
                 ulong sz = szp.ToUInt64();
-                ClipItem it = new ClipItem(); it.Format = f;
-                if (sz > 0 && sz <= (ulong)Int32.MaxValue)
-                {
-                    IntPtr ptr = GlobalLock(h);
-                    if (ptr == IntPtr.Zero) return false;
-                    byte[] data = new byte[(int)sz];
-                    try { Marshal.Copy(ptr, data, 0, data.Length); } finally { GlobalUnlock(h); }
-                    it.Data = data;
-                }
-                else
-                {
-                    // GDI / non-HGLOBAL clipboard formats (e.g. CF_BITMAP): duplicate the
-                    // handle rather than claiming we can snapshot arbitrary formats. If
-                    // Windows cannot duplicate it, the whole snapshot fails and we refuse
-                    // to touch the clipboard.
-                    IntPtr dup = OleDuplicateData(h, f, 0);
-                    if (dup == IntPtr.Zero) return false;
-                    it.Handle = dup;
-                }
+                if (sz == 0 || sz > (ulong)(64 * 1024 * 1024)) continue;
+                IntPtr ptr = GlobalLock(h);
+                if (ptr == IntPtr.Zero) continue;
+                byte[] data = new byte[(int)sz];
+                try { Marshal.Copy(ptr, data, 0, data.Length); } finally { GlobalUnlock(h); }
+                ClipItem it = new ClipItem(); it.Format = f; it.Data = data;
                 items.Add(it);
             }
             return true;
@@ -119,21 +140,13 @@ public static class XiaoyiDictationInjector
             if (!EmptyClipboard()) return false;
             foreach (ClipItem it in items)
             {
-                if (it.Data != null)
-                {
-                    IntPtr h = GlobalAlloc(0x0002, (UIntPtr)it.Data.Length);
-                    if (h == IntPtr.Zero) return false;
-                    IntPtr ptr = GlobalLock(h);
-                    if (ptr == IntPtr.Zero) { GlobalFree(h); return false; }
-                    try { Marshal.Copy(it.Data, 0, ptr, it.Data.Length); } finally { GlobalUnlock(h); }
-                    if (SetClipboardData(it.Format, h) == IntPtr.Zero) { GlobalFree(h); return false; }
-                }
-                else
-                {
-                    if (it.Handle == IntPtr.Zero) return false;
-                    if (SetClipboardData(it.Format, it.Handle) == IntPtr.Zero) return false;
-                    it.Handle = IntPtr.Zero; // ownership transferred to the clipboard
-                }
+                if (it.Data == null || it.Data.Length == 0) continue;
+                IntPtr h = GlobalAlloc(0x0002, (UIntPtr)it.Data.Length);
+                if (h == IntPtr.Zero) return false;
+                IntPtr ptr = GlobalLock(h);
+                if (ptr == IntPtr.Zero) { GlobalFree(h); return false; }
+                try { Marshal.Copy(it.Data, 0, ptr, it.Data.Length); } finally { GlobalUnlock(h); }
+                if (SetClipboardData(it.Format, h) == IntPtr.Zero) { GlobalFree(h); return false; }
             }
             return true;
         }
@@ -472,6 +485,164 @@ public static class XiaoyiDictationInjector
         }
     }
 
+    // Live dictation must never synthesize Enter/Tab or other control keys:
+    // those can submit a search box or move focus away from the locked field.
+    public static string NormalizeSyncText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        StringBuilder sb = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (ch == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                sb.Append(' ');
+            }
+            else if (ch == '\n' || ch == '\t' || ch < 0x20)
+            {
+                sb.Append(' ');
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+        return sb.ToString();
+    }
+
+    static string[] SplitTextElements(string text)
+    {
+        text = text ?? "";
+        int[] starts = StringInfo.ParseCombiningCharacters(text);
+        string[] elems = new string[starts.Length];
+        for (int i = 0; i < starts.Length; i++)
+        {
+            int start = starts[i];
+            int end = (i + 1 < starts.Length) ? starts[i + 1] : text.Length;
+            elems[i] = text.Substring(start, end - start);
+        }
+        return elems;
+    }
+
+    static string DeleteBackwards(int count, long expectedHwnd)
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return "ERR\tNO_FOREGROUND\t0";
+        if (expectedHwnd != 0 && hwnd.ToInt64() != expectedHwnd) return "ERR\tFOREGROUND_CHANGED\t0";
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        if (pid == GetCurrentProcessId()) return "ERR\tSELF_FOREGROUND\t0";
+        if (IsDown(0x10) || IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C)) return "ERR\tMODIFIER_DOWN\t0";
+        if (count <= 0) return "OK\t0\t0";
+        ushort vk = 0x08;
+        ushort scan = (ushort)(MapVirtualKey(vk, 0) & 0xffff);
+        int deleted = 0;
+        try
+        {
+            while (deleted < count)
+            {
+                if (GetForegroundWindow() != hwnd) return "ERR\tFOREGROUND_CHANGED\t" + deleted;
+                // One key at a time. Batching backspaces makes RichEdit/Notepad
+                // reorder them with following Unicode input and corrupt the text.
+                INPUT[] arr = new INPUT[] { Key(vk, scan, 0), Key(vk, scan, 0x0002) };
+                uint sent = SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT)));
+                if (sent != (uint)arr.Length) return "ERR\tINJECT_FAILED\t" + deleted;
+                deleted++;
+                System.Threading.Thread.Sleep(8);
+            }
+            return "OK\t" + deleted + "\t0";
+        }
+        catch (Exception ex)
+        {
+            return "ERR\tINJECT_FAILED\t" + deleted + "\t" + ex.GetType().Name;
+        }
+    }
+
+    // ApplySyncText uses Unicode-only pacing (never Enter/Tab). A short pause
+    // after each code point keeps Notepad/WPS/Chromium input queues in order.
+    static string SendSyncText(string text, long expectedHwnd)
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return "ERR\tNO_FOREGROUND\t0";
+        if (expectedHwnd != 0 && hwnd.ToInt64() != expectedHwnd) return "ERR\tFOREGROUND_CHANGED\t0";
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        if (pid == GetCurrentProcessId()) return "ERR\tSELF_FOREGROUND\t0";
+        if (IsDown(0x10) || IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C)) return "ERR\tMODIFIER_DOWN\t0";
+
+        int sentChars = 0;
+        try
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (GetForegroundWindow() != hwnd) return "ERR\tFOREGROUND_CHANGED\t" + sentChars;
+                char ch = text[i];
+                if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    INPUT[] pair = new INPUT[] {
+                        Key(0, (ushort)ch, 0x0004), Key(0, (ushort)ch, 0x0006),
+                        Key(0, (ushort)text[i + 1], 0x0004), Key(0, (ushort)text[i + 1], 0x0006)
+                    };
+                    uint sentPair = SendInput((uint)pair.Length, pair, Marshal.SizeOf(typeof(INPUT)));
+                    if (sentPair != (uint)pair.Length) return "ERR\tINJECT_FAILED\t" + sentChars;
+                    i++;
+                    sentChars++;
+                }
+                else
+                {
+                    INPUT[] one = new INPUT[] { Key(0, (ushort)ch, 0x0004), Key(0, (ushort)ch, 0x0006) };
+                    uint sent = SendInput((uint)one.Length, one, Marshal.SizeOf(typeof(INPUT)));
+                    if (sent != (uint)one.Length) return "ERR\tINJECT_FAILED\t" + sentChars;
+                    sentChars++;
+                }
+                System.Threading.Thread.Sleep(5);
+            }
+            return "OK\t" + sentChars + "\t0";
+        }
+        catch (Exception ex)
+        {
+            return "ERR\tINJECT_FAILED\t" + sentChars + "\t" + ex.GetType().Name;
+        }
+    }
+
+    // Live dictation: only replace the changed suffix after the common prefix.
+    // The phone sends the complete current transcript on every update; this
+    // keeps the computer field identical while avoiding retyping the whole text.
+    public static string ApplySyncText(string previous, string next, long expectedHwnd)
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return "ERR\tNO_FOREGROUND\t0";
+        if (expectedHwnd != 0 && hwnd.ToInt64() != expectedHwnd) return "ERR\tFOREGROUND_CHANGED\t0";
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        if (pid == GetCurrentProcessId()) return "ERR\tSELF_FOREGROUND\t0";
+        if (IsDown(0x10) || IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C)) return "ERR\tMODIFIER_DOWN\t0";
+
+        previous = NormalizeSyncText(previous ?? "");
+        next = NormalizeSyncText(next ?? "");
+        string[] oldElems = SplitTextElements(previous);
+        string[] newElems = SplitTextElements(next);
+        int common = 0;
+        while (common < oldElems.Length && common < newElems.Length && oldElems[common] == newElems[common]) common++;
+        int deleteCount = oldElems.Length - common;
+        if (deleteCount > 0)
+        {
+            string del = DeleteBackwards(deleteCount, expectedHwnd);
+            if (!del.StartsWith("OK\t")) return del;
+            System.Threading.Thread.Sleep(60);
+        }
+        StringBuilder suffix = new StringBuilder();
+        for (int i = common; i < newElems.Length; i++) suffix.Append(newElems[i]);
+        if (suffix.Length > 0)
+        {
+            string sent = SendSyncText(suffix.ToString(), expectedHwnd);
+            if (!sent.StartsWith("OK\t")) return sent;
+            System.Threading.Thread.Sleep(20);
+        }
+        return "OK\t" + next.Length + "\t" + deleteCount;
+    }
+
     // Read-only window text for exact, configured chat-window classification.
     public static string WindowTitle(IntPtr hwnd)
     {
@@ -618,7 +789,8 @@ function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
   } catch { return $false }
 }
 
-$script:InjectorVer = "2026-12-21e"
+$script:InjectorVer = "2026-12-27c"
+$script:SyncLock = $null
 # 失败瞬间的只读诊断（判断"可编辑焦点"每一步的结果），随 TARGET_NOT_EDITABLE 一并回传。
 function Get-FocusDiagnostics([long]$expectedHwnd, [uint32]$fgPid) {
   try {
@@ -846,6 +1018,84 @@ while ($true) {
       }
     } catch {}
     [Console]::Out.WriteLine($id + $tabChar + "KIND" + $tabChar + $kind)
+    [Console]::Out.Flush()
+    continue
+  }
+  if ($b64 -eq "__sync_begin__") {
+    $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0"
+    try {
+      $h = [XiaoyiDictationInjector]::GetForegroundWindow()
+      if ($h -eq [IntPtr]::Zero) { $res = "ERR" + $tabChar + "NO_FOREGROUND" + $tabChar + "0" }
+      else {
+        $fgPid = [uint32]0
+        [void][XiaoyiDictationInjector]::GetWindowThreadProcessId($h, [ref]$fgPid)
+        $focus = Get-EditableFocus $h.ToInt64() $fgPid
+        if ($null -eq $focus -or -not $focus.ContainsKey("Mode") -or $focus.Mode -ne "uia_edit") {
+          $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0"
+        } else {
+          $script:SyncLock = @{
+            Hwnd = [long]$h.ToInt64()
+            Pid = [int]$focus.ProcessId
+            RuntimeId = [string]$focus.RuntimeId
+            ClassName = $(try { [string]$focus.Element.Current.ClassName } catch { "" })
+            LastText = ""
+          }
+          $res = "OK" + $tabChar + "0" + $tabChar + "0"
+        }
+      }
+    } catch { $res = "ERR" + $tabChar + "INJECT_FAILED" + $tabChar + "0" }
+    [Console]::Out.WriteLine($id + $tabChar + $res)
+    [Console]::Out.Flush()
+    continue
+  }
+  if ($b64 -eq "__sync_update__") {
+    $res = "ERR" + $tabChar + "SYNC_NOT_STARTED" + $tabChar + "0"
+    try {
+      if ($null -ne $script:SyncLock) {
+        $lock = $script:SyncLock
+        $h = [XiaoyiDictationInjector]::GetForegroundWindow()
+        if ($h -eq [IntPtr]::Zero -or $h.ToInt64() -ne [long]$lock.Hwnd) {
+          $res = "ERR" + $tabChar + "SYNC_TARGET_CHANGED" + $tabChar + "0"
+        } else {
+          $fgPid = [uint32]0
+          [void][XiaoyiDictationInjector]::GetWindowThreadProcessId($h, [ref]$fgPid)
+          $focus = Get-EditableFocus $h.ToInt64() $fgPid
+          $focusClass = ""
+          if ($null -ne $focus -and $focus.ContainsKey("Element")) {
+            try { $focusClass = [string]$focus.Element.Current.ClassName } catch { $focusClass = "" }
+          }
+          $sameFocus = ($null -ne $focus -and $focus.ContainsKey("Mode") -and $focus.Mode -eq "uia_edit" -and
+                        [int]$focus.ProcessId -eq [int]$lock.Pid -and [string]$focus.RuntimeId -eq [string]$lock.RuntimeId)
+          # WPS 表格：选中单元格是 KxEtView，落下第一个字符后会合法地切到
+          # KxetEditBoxWindow。只放行这一次同进程切换，其他焦点变化仍立即停机。
+          $spreadsheetEditTransition = ($null -ne $focus -and $focus.ContainsKey("Mode") -and $focus.Mode -eq "uia_edit" -and
+                        [int]$focus.ProcessId -eq [int]$lock.Pid -and [string]$lock.ClassName -eq "KxEtView" -and $focusClass -eq "KxetEditBoxWindow")
+          if (-not $sameFocus -and -not $spreadsheetEditTransition) {
+            $res = "ERR" + $tabChar + "SYNC_TARGET_CHANGED" + $tabChar + "0"
+          } else {
+            $nextText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String([string]$flds[2]))
+            $nextText = [XiaoyiDictationInjector]::NormalizeSyncText($nextText)
+            $res = [XiaoyiDictationInjector]::ApplySyncText([string]$lock.LastText, $nextText, $h.ToInt64())
+            if ($res.StartsWith("OK" + $tabChar)) {
+              $lock.LastText = $nextText
+              if ($spreadsheetEditTransition) {
+                $lock.RuntimeId = [string]$focus.RuntimeId
+                $lock.ClassName = $focusClass
+              }
+              $script:SyncLock = $lock
+            }
+            else { $script:SyncLock = $null }
+          }
+        }
+      }
+    } catch { $res = "ERR" + $tabChar + "INJECT_FAILED" + $tabChar + "0" }
+    [Console]::Out.WriteLine($id + $tabChar + $res)
+    [Console]::Out.Flush()
+    continue
+  }
+  if ($b64 -eq "__sync_end__") {
+    $script:SyncLock = $null
+    [Console]::Out.WriteLine($id + $tabChar + "OK" + $tabChar + "0" + $tabChar + "0")
     [Console]::Out.Flush()
     continue
   }

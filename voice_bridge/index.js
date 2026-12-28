@@ -22,6 +22,8 @@ import { findNewDoubaoComposerImages, findNewDoubaoComposerFile } from "./doubao
 import { findNewImages, findNewFileCards } from "./attachment_verify.js"
 import { isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
 import { askCodebuddy, resolveCodebuddyEntry, DEFAULT_SYSTEM_PROMPT } from "./codebuddy_backend.js"
+import { resolveWorkbuddyProjectsRoot, snapshotWorkbuddySessions, watchWorkbuddyReply } from "./workbuddy_desktop.js"
+import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
@@ -30,7 +32,9 @@ const BRIDGE_VERSION = "0.4.0"
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
 const MAX_FILE_BODY = 64 * 1024 * 1024
-const DICT_REPLY_TIMEOUT_MS = 90000
+export const MAX_LIVE_TEXT_CHARS = 1000
+const DICT_REPLY_TIMEOUT_MS = 420000
+const DICT_REPLY_TIMEOUT_MINUTES = Math.round(DICT_REPLY_TIMEOUT_MS / 60000)
 const DOUBAO_ATTACH_VERIFY_MS = 8000
 const HTTP_DEDUPE_TTL_MS = 120000
 const ATTACHMENT_TTL_MS = 24 * 60 * 60 * 1000
@@ -142,9 +146,23 @@ function sha256Buffer(value) {
 }
 
 function jobView(job) {
-  if (job.state === "done") return { state: "done", reply: job.reply, reason: job.reason ?? null }
+  if (job.state === "done") return { state: "done", reply: cleanReplyForDisplay(job.reply), reason: job.reason ?? null }
   if (job.state === "error") return { state: "error", error: job.error || "处理失败" }
-  return { state: job.partial ? "partial" : "pending", text: job.partial || "" }
+  return { state: job.partial ? "partial" : "pending", text: cleanReplyForDisplay(job.partial || "") }
+}
+
+// 只要前台是注册表识别到的 AI/聊天窗口，就走原对话流程；
+// 只有普通可编辑框（profile 为空）才进入实时听写。
+export function isLiveDictationEligible(profile) {
+  return !profile
+}
+
+export function isLiveTextTooLong(text) {
+  return String(text ?? "").length > MAX_LIVE_TEXT_CHARS
+}
+
+export function buildDshAttachmentPrompt(filePath, isImage = false) {
+  return (isImage ? "看这张图片（read_image）：" : "看这个文件：") + filePath
 }
 
 export function apply(ctx, config) {
@@ -263,6 +281,7 @@ export function apply(ctx, config) {
   const httpDedupe = new Map()
   const runningDshTurns = new Map()
   let active = null
+  let liveDictation = null
   const liveStats = { starts: 0, chunks: 0, textDeltas: 0, textChars: 0, lastChunkType: "" }
 
   // ---- 回复回传（统一 job 存储；DSH 事件通道 + UIA 通道共用） ----
@@ -319,7 +338,7 @@ export function apply(ctx, config) {
     job.timer = setTimeout(() => {
       if (!job || job.state === "done" || job.state === "error") return
       job.state = "error"
-      job.error = "等待DSH回复超时（90秒），请到电脑查看。"
+      job.error = "等待DSH回复超时（" + DICT_REPLY_TIMEOUT_MINUTES + "分钟），请到电脑查看。"
       job.finishedAt = Date.now()
       job.timer = null
       if (active === job) active = null
@@ -408,7 +427,7 @@ export function apply(ctx, config) {
       const job = exp.job
       if (dictationReplyJobs.get(exp.requestId) !== job) return
       if (job.state === "done" || job.state === "error") return
-      failDictReply(job, "等待DSH回复超时（90秒），请到电脑查看。", true)
+      failDictReply(job, "等待DSH回复超时（" + DICT_REPLY_TIMEOUT_MINUTES + "分钟），请到电脑查看。", true)
       console.log("[xiaoyi-voice-bridge] dictate reply timeout requestId=" + exp.requestId + " target=dsh")
     }, remaining)
     if (exp.timer.unref) exp.timer.unref()
@@ -487,7 +506,70 @@ export function apply(ctx, config) {
     rememberDictationReply(job)
     uiaActiveJobs.set(profile.id, job)
     console.log("[xiaoyi-voice-bridge] reply watch started requestId=" + requestId + " target=" + profile.id + " mode=" + mode)
-    watchUiaReply({ job, profile, uia, baseline, questionText: text, mode, closed: () => replyRelayClosed, log: (line) => console.log(line), sleep: replySleep }).finally(() => {
+    watchUiaReply({ job, profile, uia, baseline, questionText: text, mode, closed: () => replyRelayClosed, log: (line) => console.log(line), sleep: replySleep, timeoutMs: Number.isFinite(Number(profile && profile.reply && profile.reply.timeoutMs)) ? Number(profile.reply.timeoutMs) : DICT_REPLY_TIMEOUT_MS }).finally(() => {
+      if (uiaActiveJobs.get(profile.id) === job && job.state !== "pending") uiaActiveJobs.delete(profile.id)
+    })
+  }
+
+  // WorkBuddy 桌面端是 Electron，界面不暴露 UIA 正文；发送走 SendInput，
+  // 回复从本地会话 JSONL 按本次 user_query 和 conversationRequestId 精准配对。
+  function startWorkbuddyReplyWatch(requestId, text, { profile, baseline, matchAnyUser = false, requireAttachment = false }) {
+    if (replyRelayClosed) return
+    const name = profile.name
+    const prev = uiaActiveJobs.get(profile.id)
+    if (prev && prev.state === "pending" && prev.requestId !== requestId) {
+      failDictReply(prev, "被新的" + name + "请求取代了，请到电脑查看。")
+    }
+    const job = {
+      requestId,
+      target: profile.id,
+      targetName: name,
+      state: "pending",
+      partial: "",
+      reply: "",
+      error: "",
+      timeout: false,
+      startedAt: Date.now(),
+      watchStartedAt: Date.now(),
+    }
+    rememberDictationReply(job)
+    uiaActiveJobs.set(profile.id, job)
+    console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply watch started requestId=" + requestId)
+    const replyCfg = profile.reply || {}
+    watchWorkbuddyReply({
+      root: resolveWorkbuddyProjectsRoot(cfg),
+      baseline: baseline || {},
+      text,
+      job,
+      closed: () => replyRelayClosed,
+      timeoutMs: Number.isFinite(Number(replyCfg.timeoutMs)) ? Number(replyCfg.timeoutMs) : DICT_REPLY_TIMEOUT_MS,
+      pollMs: Number.isFinite(Number(replyCfg.pollMs)) ? Number(replyCfg.pollMs) : 300,
+      matchAnyUser,
+      requireAttachment,
+      onPartial: (partial) => { if (job.state === "pending") job.partial = partial },
+    }).then((result) => {
+      if (job.state !== "pending") return
+      if (result.closed) {
+        failDictReply(job, "语音桥已关闭。")
+        return
+      }
+      if (!result.ok) {
+        failDictReply(job, result.error || "读取WorkBuddy回复失败。", result.timeout === true)
+        console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply failed requestId=" + requestId + " timeout=" + (result.timeout === true))
+        return
+      }
+      job.state = "done"
+      job.reply = result.text
+      job.reason = "workbuddy_desktop_" + (result.reason || "end_turn")
+      job.finishedAt = Date.now()
+      job.timing = { doneMs: job.finishedAt - job.startedAt }
+      job.partial = ""
+      console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply done requestId=" + requestId + " chars=" + result.text.length + " ms=" + job.timing.doneMs)
+    }).catch((error) => {
+      if (job.state !== "pending") return
+      failDictReply(job, "读取WorkBuddy回复失败：" + (error && error.message ? error.message : String(error)), false)
+      console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply failed requestId=" + requestId + " code=exception")
+    }).finally(() => {
       if (uiaActiveJobs.get(profile.id) === job && job.state !== "pending") uiaActiveJobs.delete(profile.id)
     })
   }
@@ -496,12 +578,12 @@ export function apply(ctx, config) {
     const base = { ok: true, requestId: job.requestId, target: job.target ?? null }
     if (job.targetName) base.targetName = job.targetName
     if (job.state === "done") {
-      return { ...base, state: "done", reply: job.reply, reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
+      return { ...base, state: "done", reply: cleanReplyForDisplay(job.reply), reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
     }
     if (job.state === "error") {
       return { ...base, ok: false, state: job.timeout ? "timeout" : "error", error: job.error || "读取回复失败" }
     }
-    if (job.partial) base.partial = job.partial
+    if (job.partial) base.partial = cleanReplyForDisplay(job.partial)
     return { ...base, state: "waiting" }
   }
 
@@ -828,7 +910,17 @@ export function apply(ctx, config) {
       }
       console.log("[xiaoyi-voice-bridge] generic image submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + (blind ? " blind=true" : ""))
       if (profile.reply) {
-        startUiaReplyWatch(requestId, "", { profile, baseline: after || preSnap, mode: "text" })
+        if (profile.reply.strategy === "workbuddy-local") {
+          startWorkbuddyReplyWatch(requestId, "", {
+            profile,
+            baseline: job.workbuddyBaseline || after || preSnap,
+            matchAnyUser: true,
+            requireAttachment: true,
+          })
+        } else {
+          const mode = profile.reply.strategy === "chatgpt-desktop" ? "image" : "text"
+          startUiaReplyWatch(requestId, "", { profile, baseline: after || preSnap, mode })
+        }
       } else {
         rememberDictationReply({ requestId, target: profile.id, targetName: profile.name, state: "error", error: "已发出，但" + profile.name + "的回复读不到（界面不暴露内容），请到电脑上看回复。", timeout: false, startedAt: Date.now() })
       }
@@ -891,7 +983,17 @@ export function apply(ctx, config) {
       }
       console.log("[xiaoyi-voice-bridge] generic file submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + " bytes=" + fileData.length + (blind ? " blind=true" : ""))
       if (profile.reply) {
-        startUiaReplyWatch(requestId, "", { profile, baseline: after || preSnap, mode: "text" })
+        if (profile.reply.strategy === "workbuddy-local") {
+          startWorkbuddyReplyWatch(requestId, "", {
+            profile,
+            baseline: job.workbuddyBaseline || after || preSnap,
+            matchAnyUser: true,
+            requireAttachment: true,
+          })
+        } else {
+          const mode = profile.reply.strategy === "chatgpt-desktop" ? "image" : "text"
+          startUiaReplyWatch(requestId, "", { profile, baseline: after || preSnap, mode })
+        }
       } else {
         rememberDictationReply({ requestId, target: profile.id, targetName: profile.name, state: "error", error: "已发出，但" + profile.name + "的回复读不到（界面不暴露内容），请到电脑上看回复。", timeout: false, startedAt: Date.now() })
       }
@@ -989,6 +1091,84 @@ export function apply(ctx, config) {
           })
           return
         }
+        if (req.method === "POST" && url.pathname === "/voice/live/start") {
+          let payload = {}
+          try {
+            const raw = await readBody(req)
+            if (raw.trim()) payload = JSON.parse(raw)
+          } catch (error) {
+            const tooLarge = error && error.message === "body too large"
+            sendJson(res, tooLarge ? 413 : 400, { ok: false, state: "error", code: tooLarge ? "body_too_large" : "bad_request", error: tooLarge ? "请求过大" : "请求不是合法的 JSON" })
+            return
+          }
+          const t = await foregroundTarget()
+          // AI 对话窗口继续走原来的“手机发送 / 电脑回复”流程。
+          // 只有普通可编辑框（WPS、表格、记事本、搜索栏等）启用实时听写同步。
+          if (!isLiveDictationEligible(t.profile)) {
+            if (liveDictation) {
+              try { await winInjector.syncEnd() } catch {}
+              liveDictation = null
+            }
+            sendJson(res, 200, { ok: true, live: false, target: t.profile.id, targetName: t.profile.name, targetVerified: t.profile.verified })
+            return
+          }
+          if (liveDictation) {
+            try { await winInjector.syncEnd() } catch {}
+            liveDictation = null
+          }
+          try {
+            await winInjector.syncStart()
+            const requested = typeof payload.sessionId === "string" ? payload.sessionId : ""
+            const sessionId = /^[A-Za-z0-9_-]{8,80}$/.test(requested) ? requested : crypto.randomUUID()
+            liveDictation = { sessionId, startedAt: Date.now(), lastChars: 0 }
+            sendJson(res, 200, { ok: true, live: true, sessionId, target: "editable", targetName: "电脑当前输入框" })
+          } catch (error) {
+            const code = error && typeof error.code === "string" ? error.code : "TARGET_NOT_EDITABLE"
+            const status = Number.isInteger(error && error.status) ? error.status : 422
+            sendJson(res, status, { ok: false, state: "error", code, error: error && error.message ? error.message : "电脑当前没有可写入的光标框。请先用鼠标点进一个输入框。" })
+          }
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/voice/live/update") {
+          let payload
+          try { payload = JSON.parse(await readBody(req)) } catch (error) {
+            sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "请求不是合法的 JSON" })
+            return
+          }
+          const sessionId = payload && typeof payload.sessionId === "string" ? payload.sessionId : ""
+          const text = payload && typeof payload.text === "string" ? payload.text : ""
+          if (!liveDictation || liveDictation.sessionId !== sessionId) {
+            sendJson(res, 409, { ok: false, state: "error", code: "SYNC_NOT_STARTED", error: "实时同步已失效，请重新点开始说话。" })
+            return
+          }
+          if (isLiveTextTooLong(text)) {
+            sendJson(res, 413, { ok: false, state: "error", code: "text_too_long", error: "实时听写内容过长，请分段，每次不超过 " + MAX_LIVE_TEXT_CHARS + " 字。" })
+            return
+          }
+          const started = Date.now()
+          try {
+            await winInjector.syncUpdate(text)
+            liveDictation.lastChars = text.length
+            sendJson(res, 200, { ok: true, state: "synced", sessionId, chars: text.length, ms: Math.max(0, Date.now() - started) })
+          } catch (error) {
+            liveDictation = null
+            const code = error && typeof error.code === "string" ? error.code : "INJECT_FAILED"
+            const status = Number.isInteger(error && error.status) ? error.status : 503
+            sendJson(res, status, { ok: false, state: "error", code, error: error && error.message ? error.message : "电脑实时写入失败，请检查光标后重试。" })
+          }
+          return
+        }
+        if (req.method === "POST" && url.pathname === "/voice/live/end") {
+          let payload = {}
+          try { const raw = await readBody(req); if (raw.trim()) payload = JSON.parse(raw) } catch {}
+          const sessionId = payload && typeof payload.sessionId === "string" ? payload.sessionId : ""
+          let chars = 0
+          if (liveDictation && liveDictation.sessionId === sessionId) chars = liveDictation.lastChars || 0
+          try { await winInjector.syncEnd() } catch {}
+          liveDictation = null
+          sendJson(res, 200, { ok: true, state: "ended", chars })
+          return
+        }
         if (req.method === "GET" && url.pathname === "/voice/debug") {
           if (!debugEnabled) { sendJson(res, 404, { state: "error", error: "debug disabled" }); return }
           if (url.searchParams.get("last") === "1") {
@@ -1067,13 +1247,12 @@ export function apply(ctx, config) {
           remember(job)
           active = job
           armDshJobTimeout(job)
-          const modelText = "[P30语音输入] " + text + "\n（这是手机语音转来的消息。请用简短、口语化的中文直接回答；只用一两句话，尽量不超过50个汉字。不要使用 Markdown 列表、代码块或长链接。）"
           try {
             await ctx.sessionController.prompt({
               requestId,
               sessionId,
               mode: "queue",
-              content: [{ type: "text", text: modelText }],
+              content: [{ type: "text", text }],
               clientTimeZone: "Asia/Shanghai",
             }, new AbortController().signal)
             console.log("[xiaoyi-voice-bridge] accepted " + requestId + " chars=" + text.length)
@@ -1104,6 +1283,7 @@ export function apply(ctx, config) {
           // 先看后发：发送前先解析前台目标；需要基线的策略（qoder/baseline-diff）先取基线。
           let targetProfile = null
           let baseline = null
+          let workbuddyBaseline = null
           if (payload && payload.autoSubmit === true) {
             const t = await foregroundTarget()
             targetProfile = t.profile
@@ -1138,6 +1318,69 @@ export function apply(ctx, config) {
               sendJson(res, 200, acceptedBody)
               return
             }
+            // DSH 插件模式：前台是 DSH 时，直接把语音文字送进当前 DSH 会话，
+            // 不依赖 DSH 输入框是否恰好保持键盘焦点。
+            if (!standalone && targetProfile && targetProfile.id === "dsh") {
+              const text = typeof payload.text === "string" ? payload.text.trim() : ""
+              if (!text) { sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "没有可发送的文字。" }); return }
+              if (text.length > 2000) { sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "这段有 " + text.length + " 字，最多 2000 字，请分句发送。" }); return }
+              const requestId = (typeof payload.requestId === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(payload.requestId)) ? payload.requestId : crypto.randomUUID()
+              const fingerprint = sha256Buffer(text)
+              const dedupeKey = "dsh-dictate:" + requestId
+              const dedupe = getHttpDedupe(dedupeKey, fingerprint)
+              if (dedupe && dedupe.conflict) { sendJson(res, 409, { ok: false, state: "error", code: "request_conflict", error: "这个 requestId 已经用于另一段文字。" }); return }
+              if (dedupe && dedupe.body) { sendJson(res, dedupe.status, dedupe.body); return }
+              if (active) {
+                sendJson(res, 409, { ok: false, state: "error", error: "上一条还在处理，请等它回答完再说话。" })
+                return
+              }
+              const sessionId = await resolveTargetSession()
+              if (active) {
+                sendJson(res, 409, { ok: false, state: "error", error: "上一条还在处理，请等它回答完再说话。" })
+                return
+              }
+              if (dshBusy(sessionId)) {
+                sendJson(res, 409, { ok: false, state: "error", code: "DSH_BUSY", error: "DSH 正在回答或执行任务，请等这一轮结束再发送，避免把回复配错。" })
+                return
+              }
+              const job = { requestId, text, sessionId, target: "dsh", targetName: targetProfile.name, state: "pending", texts: [], turn: null, partial: "", attemptId: null, startedAt: Date.now() }
+              remember(job)
+              rememberDictationReply(job)
+              active = job
+              armDshJobTimeout(job)
+              try {
+                await ctx.sessionController.prompt({
+                  requestId,
+                  sessionId,
+                  mode: "queue",
+                  content: [{ type: "text", text }],
+                  clientTimeZone: "Asia/Shanghai",
+                }, new AbortController().signal)
+                console.log("[xiaoyi-voice-bridge] accepted DSH dictate " + requestId + " chars=" + text.length)
+                const acceptedBody = {
+                  ok: true,
+                  state: "pending",
+                  requestId,
+                  target: "dsh",
+                  targetName: targetProfile.name,
+                  targetVerified: targetProfile.verified === true,
+                  submitted: true,
+                  submitReason: phoneSubmitReason(targetProfile),
+                }
+                rememberHttpDedupe(dedupeKey, fingerprint, 200, acceptedBody)
+                sendJson(res, 200, acceptedBody)
+              } catch (error) {
+                job.state = "error"
+                job.error = "接入会话失败：" + (error && error.message ? error.message : String(error))
+                clearJobTimer(job)
+                if (active === job) active = null
+                console.error("[xiaoyi-voice-bridge] DSH dictate prompt failed", error)
+                const failureBody = { ok: false, state: "error", error: job.error }
+                rememberHttpDedupe(dedupeKey, fingerprint, 500, failureBody)
+                sendJson(res, 500, failureBody)
+              }
+              return
+            }
             if (targetProfile && targetProfile.reply && targetProfile.reply.strategy === "chatgpt-desktop" && t.hwnd > 0) {
               try {
                 const pre = await uia.snapshot({ hwnd: t.hwnd })
@@ -1159,6 +1402,9 @@ export function apply(ctx, config) {
                 return
               }
             }
+            if (targetProfile && targetProfile.reply && targetProfile.reply.strategy === "workbuddy-local") {
+              workbuddyBaseline = snapshotWorkbuddySessions(resolveWorkbuddyProjectsRoot(cfg))
+            }
           }
           const armedDsh = standalone ? null : armDshExpectation(payload)
           let outcome
@@ -1177,7 +1423,13 @@ export function apply(ctx, config) {
           }
           if (success && profile && profile.channel === "uia" && profile.reply) {
             const requestId = String(body.requestId || payload.requestId || "")
-            if (requestId) startUiaReplyWatch(requestId, payload.text, { profile, baseline, mode: "text" })
+            if (requestId) {
+              if (profile.reply.strategy === "workbuddy-local") {
+                startWorkbuddyReplyWatch(requestId, payload.text, { profile, baseline: workbuddyBaseline })
+              } else {
+                startUiaReplyWatch(requestId, payload.text, { profile, baseline, mode: "text" })
+              }
+            }
           }
           if (success && profile && profile.channel === "uia" && !profile.reply) {
             // 已发出但读不到回复的应用（如 WorkBuddy 界面不暴露 UIA 内容）：给手机一个明确的即时报错，不傻等
@@ -1205,9 +1457,12 @@ export function apply(ctx, config) {
           const legacyJob = jobs.get(requestId)
           if (!legacyJob) { sendJson(res, 404, { ok: false, state: "error", error: "unknown requestId" }); return }
           const base = { ok: true, requestId, target: "dsh", targetName: "DSH / DeepSeek" }
-          if (legacyJob.state === "done") sendJson(res, 200, { ...base, state: "done", reply: legacyJob.reply, reason: legacyJob.reason ?? null })
+          if (legacyJob.state === "done") sendJson(res, 200, { ...base, state: "done", reply: cleanReplyForDisplay(legacyJob.reply), reason: legacyJob.reason ?? null })
           else if (legacyJob.state === "error") sendJson(res, 200, { ...base, ok: false, state: legacyJob.timeout ? "timeout" : "error", error: legacyJob.error || "读取回复失败" })
-          else if (legacyJob.partial) sendJson(res, 200, { ...base, state: "partial", text: legacyJob.partial })
+          else if (legacyJob.partial) {
+            const partial = cleanReplyForDisplay(legacyJob.partial)
+            sendJson(res, 200, { ...base, state: "partial", text: partial, partial })
+          }
           else sendJson(res, 200, { ...base, state: "waiting" })
           return
         }
@@ -1229,7 +1484,7 @@ export function apply(ctx, config) {
           }
           const t = await foregroundTarget()
           if (!t.profile || !t.profile.attachments || t.profile.attachments.image !== true) {
-            sendJson(res, 409, { ok: false, state: "error", code: "ATTACHMENT_TARGET_UNSUPPORTED", error: "当前窗口暂不支持图片/文件，未发送。" })
+            sendJson(res, 409, { ok: false, state: "error", code: "ATTACHMENT_TARGET_UNSUPPORTED", error: "当前窗口暂不支持图片。请在电脑上切到“豆包工作”、DSH 插件模式、WorkBuddy 桌面端或 ChatGPT/Codex 桌面端后再拍。" })
             return
           }
           const requestId = (typeof url.searchParams.get("requestId") === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(url.searchParams.get("requestId"))) ? url.searchParams.get("requestId") : crypto.randomUUID()
@@ -1255,7 +1510,12 @@ export function apply(ctx, config) {
             let preSnap = null
             try { preSnap = await uia.snapshot({ hwnd: t.hwnd }) } catch (err) { preSnap = null }
             if (!preSnap || preSnap.ok !== true) { sendJson(res, 503, { ok: false, state: "error", code: "uia_unavailable", error: "读不到" + t.profile.name + "界面，未发送。" }); return }
-            const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd }
+            if (t.profile.reply && t.profile.reply.strategy === "chatgpt-desktop" && isChatGptDesktopGenerating(preSnap)) {
+              sendJson(res, 409, { ok: false, state: "error", code: "TARGET_BUSY", error: "ChatGPT / Codex 正在回答或执行任务，请等它结束后再拍。" })
+              return
+            }
+            const wbBaseline = (t.profile.reply && t.profile.reply.strategy === "workbuddy-local") ? snapshotWorkbuddySessions(resolveWorkbuddyProjectsRoot(cfg)) : null
+            const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd, workbuddyBaseline: wbBaseline }
             rememberDictationReply(gj)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: t.profile.id })
             void runGenericImageAttachment(gj, jpeg, requestId, preSnap, t.profile)
@@ -1284,8 +1544,7 @@ export function apply(ctx, config) {
             remember(job)
             active = job
             armDshJobTimeout(job)
-            const faceName = cameraFacing === "front" ? "前置" : "后置"
-            const modelText = "[P30语音输入·照片] 用户用手机" + faceName + "摄像头拍了一张照片。请先用 read_image 查看这张照片，再用简短、口语化的中文直接回答用户；不要使用 Markdown 列表、代码块或长链接。照片路径：" + photoPath
+            const modelText = buildDshAttachmentPrompt(photoPath, true)
             try {
               await ctx.sessionController.prompt({
                 requestId,
@@ -1324,7 +1583,7 @@ export function apply(ctx, config) {
           if (!fileData || fileData.length === 0) { sendJson(res, 400, { state: "error", error: "空文件" }); return }
           const t = await foregroundTarget()
           if (!t.profile || !t.profile.attachments || t.profile.attachments.file !== true) {
-            sendJson(res, 409, { ok: false, state: "error", code: "ATTACHMENT_TARGET_UNSUPPORTED", error: "当前窗口暂不支持图片/文件，未发送。" })
+            sendJson(res, 409, { ok: false, state: "error", code: "ATTACHMENT_TARGET_UNSUPPORTED", error: "当前窗口暂不支持文件。请在电脑上切到“豆包工作”、DSH 插件模式、WorkBuddy 桌面端或 ChatGPT/Codex 桌面端后再传。" })
             return
           }
           const requestId = (typeof url.searchParams.get("requestId") === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(url.searchParams.get("requestId"))) ? url.searchParams.get("requestId") : crypto.randomUUID()
@@ -1350,7 +1609,12 @@ export function apply(ctx, config) {
             let preSnap = null
             try { preSnap = await uia.snapshot({ hwnd: t.hwnd }) } catch (err) { preSnap = null }
             if (!preSnap || preSnap.ok !== true) { sendJson(res, 503, { ok: false, state: "error", code: "uia_unavailable", error: "读不到" + t.profile.name + "界面，未发送。" }); return }
-            const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd }
+            if (t.profile.reply && t.profile.reply.strategy === "chatgpt-desktop" && isChatGptDesktopGenerating(preSnap)) {
+              sendJson(res, 409, { ok: false, state: "error", code: "TARGET_BUSY", error: "ChatGPT / Codex 正在回答或执行任务，请等它结束后再传。" })
+              return
+            }
+            const wbBaseline = (t.profile.reply && t.profile.reply.strategy === "workbuddy-local") ? snapshotWorkbuddySessions(resolveWorkbuddyProjectsRoot(cfg)) : null
+            const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd, workbuddyBaseline: wbBaseline }
             rememberDictationReply(gj)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: t.profile.id })
             void runGenericFileAttachment(gj, fileData, requestId, safeName, preSnap, t.profile)
@@ -1380,7 +1644,7 @@ export function apply(ctx, config) {
             armDshJobTimeout(job)
             const ext = path.extname(safeName).toLowerCase()
             const isImage = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif"].includes(ext)
-            const modelText = "[P30语音输入·文件] 用户从手机传了一个文件，文件名：" + safeName + "。请" + (isImage ? "用 read_image 查看这个文件" : "先读取或查看这个文件的内容") + "，再用简短、口语化的中文直接回答用户；不要使用 Markdown 列表、代码块或长链接。文件路径：" + filePath
+            const modelText = buildDshAttachmentPrompt(filePath, isImage)
             try {
               await ctx.sessionController.prompt({ requestId, sessionId, mode: "queue", content: [{ type: "text", text: modelText }], clientTimeZone: "Asia/Shanghai" }, new AbortController().signal)
               console.log("[xiaoyi-voice-bridge] accepted " + requestId + " file bytes=" + fileData.length)
@@ -1423,6 +1687,7 @@ export function apply(ctx, config) {
       for (const job of jobs.values()) { clearJobTimer(job); cleanupJobFiles(job) }
       httpDedupe.clear()
       runningDshTurns.clear()
+      liveDictation = null
       try { if (typeof server.closeAllConnections === "function") server.closeAllConnections() } catch {}
       dictation.dispose()
       server.close(() => resolve())

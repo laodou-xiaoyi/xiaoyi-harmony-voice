@@ -239,7 +239,7 @@ def pill(draw, box, text, fg=TEXT, bg=PANEL, outline=BORDER, f=None, pad_x=26, p
 def draw_header(canvas, scene_fade=1.0):
     d = ImageDraw.Draw(canvas, "RGBA")
     a = int(210 * scene_fade)
-    d.text((58, 65), "小逸鸿蒙双模式", font=font(27, True), fill=(*GREEN, a), anchor="la")
+    d.text((58, 65), "AI助手", font=font(27, True), fill=(*GREEN, a), anchor="la")
     d.text((W - 58, 65), "Elyrium · 逸穹工作室", font=font(24), fill=(*MUTED, a), anchor="ra")
     d.line((58, 112, W - 58, 112), fill=(*BORDER, int(180 * scene_fade)), width=2)
 
@@ -411,7 +411,7 @@ def scene_4(canvas, local, duration, scene):
     a = fade_window(local, duration)
     p = ease_out(local / 0.75)
     draw_title(canvas, scene.get("on_screen", "拍这张，直接送进 AI"), alpha=int(a * 255), y=138)
-    pill(d, (72, 236, 1008, 310), "眼睛：手机上看到的东西，一拍就送电脑端 AI", fg=GREEN, bg=(12, 34, 29, int(238 * a)), outline=(*GREEN, int(195 * a)), f=font(29, True))
+    pill(d, (72, 236, 1008, 310), "眼睛：手机上看到的东西，一拍就经 WiFi 送电脑端 AI", fg=GREEN, bg=(12, 34, 29, int(238 * a)), outline=(*GREEN, int(195 * a)), f=font(29, True))
     px0, py0, pw, ph = paste_phone(canvas, "camera", 820, 255, int(350 + (1 - p) * 35), alpha=int(a * 255))
     # Highlight the real “拍这张” button in the camera screenshot.
     pulse = 0.5 + 0.5 * math.sin(local * 6.0)
@@ -442,7 +442,7 @@ def scene_4(canvas, local, duration, scene):
         d.text((cx0 + 46, yy), line, font=font(31, True), fill=(*TEXT, int(245 * a)), anchor="la")
         yy += 48
     pill(d, (cx0 + 42, cy0 + 742, cx1 - 42, cy0 + 810), "已实测 · AI 当场看图回答", fg=GREEN, bg=(12, 36, 30, int(236 * a)), outline=(*GREEN, int(175 * a)), f=font(24, True))
-    # USB transfer path phone -> AI.
+    # WiFi network transfer path phone -> AI.
     sy = py0 + int(ph * 0.56)
     draw_arrow(d, (px0 + pw + 6, sy), (cx0 - 10, sy), GREEN, width=8, alpha=int(205 * a))
     moving_dot(d, (px0 + pw + 6, sy), (cx0 - 10, sy), local * 0.75, WARM, radius=8)
@@ -455,7 +455,7 @@ def scene_4(canvas, local, duration, scene):
     # Bottom flow strip.
     flow_y0, flow_y1 = 1262, 1334
     pill(d, (70, flow_y0, 306, flow_y1), "手机一拍", fg=GREEN, bg=(12, 34, 29, int(236 * a)), outline=(*GREEN, int(175 * a)), f=font(27, True))
-    pill(d, (420, flow_y0, 660, flow_y1), "USB 直传", fg=WARM, bg=(31, 25, 21, int(236 * a)), outline=(*WARM, int(175 * a)), f=font(27, True))
+    pill(d, (420, flow_y0, 660, flow_y1), "WiFi 网络", fg=WARM, bg=(31, 25, 21, int(236 * a)), outline=(*WARM, int(175 * a)), f=font(27, True))
     pill(d, (770, flow_y0, 1010, flow_y1), "AI 看图回答", fg=GREEN, bg=(12, 34, 29, int(236 * a)), outline=(*GREEN, int(175 * a)), f=font(27, True))
     draw_arrow(d, (315, 1298), (411, 1298), GREEN, width=5, alpha=int(180 * a))
     draw_arrow(d, (669, 1298), (761, 1298), WARM, width=5, alpha=int(180 * a))
@@ -485,7 +485,7 @@ def scene_5(canvas, local, duration, scene):
     d.rounded_rectangle((cx0 + 34, cy0 + 160, cx1 - 34, cy1 - 112), radius=22, fill=(9, 25, 22, int(242 * a)), outline=(*BORDER, int(220 * a)), width=2)
     d.rounded_rectangle((cx0 + 64, cy0 + 200, cx1 - 64, cy0 + 570), radius=24, outline=(*WARM, int(150 * a)), width=3)
     d.text(((cx0 + cx1) / 2, cy0 + 325), "＋", font=font(70, True), fill=(*WARM, int(230 * a)), anchor="mm")
-    d.text(((cx0 + cx1) / 2, cy0 + 420), "把手机文件直接交给 AI", font=font(27, True), fill=(*TEXT, int(242 * a)), anchor="mm")
+    d.text(((cx0 + cx1) / 2, cy0 + 420), "手机文件经 WiFi 直接交给 AI", font=font(27, True), fill=(*TEXT, int(242 * a)), anchor="mm")
     d.text(((cx0 + cx1) / 2, cy0 + 474), "不用先拷到电脑再上传", font=font(24), fill=(*MUTED, int(238 * a)), anchor="mm")
     pill(d, (cx0 + 46, cy1 - 86, cx1 - 46, cy1 - 18), "已真机验证：豆包拍照图片通道", fg=GREEN, bg=(12, 36, 30, int(236 * a)), outline=(*GREEN, int(170 * a)), f=font(23, True))
     files = [("JPG", "照片", BLUE), ("PDF", "资料", WARM), ("XLSX", "表格", GREEN), ("DOCX", "文档", PURPLE)]
@@ -505,8 +505,8 @@ def scene_5(canvas, local, duration, scene):
     sy = py0 + int(ph * 0.55)
     draw_arrow(d, (px0 + pw + 4, sy), (cx0 - 8, sy), WARM, width=8, alpha=int(195 * a))
     moving_dot(d, (px0 + pw + 4, sy), (cx0 - 8, sy), local * 0.75, GREEN, radius=8)
-    pill(d, (384, sy - 90, 536, sy - 32), "USB 发送", fg=WARM, bg=(31, 25, 21, int(236 * a)), outline=(*WARM, int(175 * a)), f=font(23, True))
-    pill(d, (80, 1278, 1000, 1352), "手机里现成的资料 → 直接送进电脑端 AI", fg=TEXT, bg=(12, 30, 27, int(232 * a)), outline=(*BORDER, int(215 * a)), f=font(28, True))
+    pill(d, (384, sy - 90, 536, sy - 32), "WiFi 发送", fg=WARM, bg=(31, 25, 21, int(236 * a)), outline=(*WARM, int(175 * a)), f=font(23, True))
+    pill(d, (80, 1278, 1000, 1352), "手机里现成的资料 → 经 WiFi 直接送进电脑端 AI", fg=TEXT, bg=(12, 30, 27, int(232 * a)), outline=(*BORDER, int(215 * a)), f=font(28, True))
     d.text((W / 2, 1394), "DSH 插件保留图片/文件能力；其他文字通道不上传附件", font=font(22), fill=(*MUTED, int(232 * a)), anchor="ma")
 
 
@@ -722,7 +722,7 @@ def scene_10(canvas, local, duration, scene):
     tx = 500
     d.text((tx, 980), "开源测试版", font=font(34, True), fill=(*WARM, int(248 * a)), anchor="la")
     d.text((tx, 1045), "GitHub 搜", font=font(26), fill=(*MUTED, int(240 * a)), anchor="la")
-    d.text((tx, 1093), "小逸鸿蒙双模式", font=font(44, True), fill=(*GREEN, int(250 * a)), anchor="la")
+    d.text((tx, 1093), "AI助手", font=font(44, True), fill=(*GREEN, int(250 * a)), anchor="la")
     d.text((tx, 1162), "laodou-xiaoyi/", font=font(25, True), fill=(*TEXT, int(238 * a)), anchor="la")
     d.text((tx, 1200), "xiaoyi-harmony-voice", font=font(25, True), fill=(*TEXT, int(238 * a)), anchor="la")
     d.text((tx, 1270), "逸穹工作室（Elyrium）", font=font(29, True), fill=(*GREEN, int(245 * a)), anchor="la")
@@ -790,10 +790,10 @@ def render():
     wide = Image.new("RGB", (1280, 720), BG)
     wd = ImageDraw.Draw(wide)
     wd.rounded_rectangle((35, 35, 1245, 685), radius=36, fill=(14, 34, 30), outline=GREEN, width=4)
-    wd.text((90, 95), "小逸鸿蒙双模式", font=font(78, True), fill=GREEN)
+    wd.text((90, 95), "AI助手", font=font(78, True), fill=GREEN)
     wd.text((90, 200), "一部手机 = AI的眼睛、耳朵、嘴巴", font=font(55, True), fill=TEXT)
-    wd.text((90, 292), "拍照直传 AI · 本地识别朗读 · 电脑麦克风与音箱", font=font(31), fill=MUTED)
-    wd.text((90, 350), "没有麦克风、没有音响？一根 USB 线，全搞定", font=font(31), fill=MUTED)
+    wd.text((90, 292), "WiFi 拍照/文件直传 AI · 本地识别朗读 · 电脑麦克风与音箱", font=font(31), fill=MUTED)
+    wd.text((90, 350), "没有麦克风、没有音响？USB 音响一根线搞定", font=font(31), fill=MUTED)
     wd.text((90, 420), "WorkBuddy / DeepSeek / 豆包已真机验证", font=font(27, True), fill=GREEN)
     wd.text((90, 520), "逸穹工作室（Elyrium）｜老豆、小逸", font=font(34, True), fill=GREEN)
     wd.text((90, 585), "github.com/laodou-xiaoyi/xiaoyi-harmony-voice", font=font(30, True), fill=TEXT)

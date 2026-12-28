@@ -126,6 +126,8 @@ const ERROR_TEXT = {
   CHAT_MULTILINE_REFUSED: [422, "聊天窗口里的草稿含换行，未写入任何文字。请改成单行再发送，或改用记事本/WPS等文本编辑器。"],
   MODIFIER_DOWN: [422, "请松开 Shift/Ctrl/Alt/Win 键再说。"],
   FOREGROUND_CHANGED: [409, "前台窗口变了，已停止写入；请检查光标后再重说（不会自动重试）。"],
+  SYNC_TARGET_CHANGED: [409, "实时同步的光标框变了，已停止同步；请重新点好电脑输入框再开始。"],
+  SYNC_NOT_STARTED: [409, "实时同步尚未开始或已失效，请重新点开始说话。"],
   UIPI_DENIED: [403, "这个窗口权限更高，不能写入。请切到普通窗口的输入框再试。"],
   INJECT_FAILED: [503, "Windows 拒绝了这次文字注入；请确认焦点在可编辑输入框后再试。"],
   INJECT_TIMEOUT: [504, "电脑没有在时限内确认完成；可能已经写了一半，先看光标，不要马上重说。"],
@@ -146,6 +148,13 @@ function workerError(code, sentChars = 0, detail = "") {
  * Factory for the Windows-only injector worker. Exported so tests can stub or
  * inspect it. Production callers simply use inject(text) and warmup().
  */
+export function syncUpdateTimeoutMs(text, baseTimeoutMs = 12000) {
+  const len = String(text ?? "").length
+  const base = Number(baseTimeoutMs) || 12000
+  // 注入器每字 5ms、退格每字 8ms；按 1000 字上限留足余量，避免长文本写入提前超时。
+  return Math.max(base, 5000 + Math.min(len, 1000) * 14)
+}
+
 export function createWinInjector(opts = {}) {
   const platform = opts.platform ?? process.platform
   const timeoutMs = opts.timeoutMs ?? 12000
@@ -343,6 +352,22 @@ export function createWinInjector(opts = {}) {
     return sendSpecial("__enter__", [String(expectedHwnd), String(expectedProfile || "")], timeoutMs)
   }
 
+  // Live dictation into a generic editable control (WPS/表格/记事本/搜索栏等).
+  // The worker locks the focused element; updates replace only the changed suffix;
+  // ending the session never sends Enter.
+  function syncStart() {
+    return sendSpecial("__sync_begin__", [], timeoutMs)
+  }
+
+  function syncUpdate(text) {
+    const b64 = Buffer.from(String(text ?? ""), "utf8").toString("base64")
+    return sendSpecial("__sync_update__", [b64], syncUpdateTimeoutMs(text, timeoutMs))
+  }
+
+  function syncEnd() {
+    return sendSpecial("__sync_end__", [], 3000)
+  }
+
   return {
     inject,
     foregroundKind,
@@ -352,6 +377,9 @@ export function createWinInjector(opts = {}) {
     pasteImage,
     submitEnter,
     pasteFile,
+    syncStart,
+    syncUpdate,
+    syncEnd,
     warmup,
     dispose: () => {
       disposed = true

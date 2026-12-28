@@ -36,7 +36,7 @@ assert.equal(phoneSubmitReason(yuanbao), "chat_window_dsh") // 老 APK 的通用
 assert.equal(phoneSubmitReason(wechat), "not_chat_window")   // 只写不发
 assert.equal(phoneSubmitReason(null), "not_chat_window")
 
-// WorkBuddy（新旧两个 exe）：桌面界面 UIA 读不到正文，改走已登录的 CodeBuddy CLI 后端。
+// WorkBuddy（新旧两个 exe）：桌面窗口走 SendInput，回复从本地会话 JSONL 读取。
 const wb = registry.byId.get("workbuddy")
 assert.ok(wb, "workbuddy profile 应存在")
 assert.equal(matchWindow(registry, { exe: "WorkBuddyAI-app.exe", title: "WorkBuddy AI", className: "Chrome_WidgetWin_1" }).id, "workbuddy")
@@ -44,10 +44,10 @@ assert.equal(matchWindow(registry, { exe: "WorkBuddy-app.exe", title: "WorkBuddy
 assert.equal(wb.focusFallback, "window")
 assert.equal(wb.requireChatFocus, false)
 assert.equal(wb.send, true)
-assert.equal(wb.channel, "codebuddy-cli")
-assert.equal(wb.reply.strategy, "codebuddy-cli")
-assert.equal(wb.attachments.image, false)
-assert.equal(wb.attachments.file, false)
+assert.equal(wb.channel, "uia")
+assert.equal(wb.reply.strategy, "workbuddy-local")
+assert.equal(wb.attachments.image, true)
+assert.equal(wb.attachments.file, true)
 assert.equal(phoneSubmitReason(wb), "chat_window_dsh")
 assert.equal(wb.verified, true)
 
@@ -63,7 +63,8 @@ assert.ok(cg.focus.classNameContains.includes("ProseMirror"))
 assert.ok(cg.focus.nameContains.includes("ChatGPT"))
 assert.ok(cg.focus.nameContains.includes("Codex"))
 assert.equal(cg.send, true)
-assert.equal(cg.attachments.image, false)
+assert.equal(cg.attachments.image, true)
+assert.equal(cg.attachments.file, true)
 
 // 分类：支持 / 疑似 AI 未注册 / 其他
 assert.equal(classifyWindow(registry, { exe: "yuanbao.exe", title: "元宝", className: "Tauri Window" }).kind, "supported")

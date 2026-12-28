@@ -1,8 +1,8 @@
 标题
-电脑没麦克风没音响？一部手机全搞定
+给你的AI装上眼睛、耳朵和嘴巴｜电脑没外设一部手机搞定
 
 正文
-电脑没麦克风、没音响，还要和桌面AI对话？一部手机就够。手机当耳朵本地识别、当嘴巴朗读回复，还能拍照点「拍这张」直接送进电脑端AI看图回答。USB线连接，安卓ADB、鸿蒙HDC，不走WiFi。已真机验证：豆包拍照图片通道、WorkBuddy/DeepSeek/豆包桌面端。
+电脑没麦克风、没音响，还想和桌面AI对话？一部手机，给你的AI装上眼睛、耳朵和嘴巴，也做电脑的麦克风和音箱。眼睛：拍照点「拍这张」，照片通过WiFi网络直接送进电脑端AI看图回答；耳朵：本地语音识别，离线也能用；嘴巴：系统朗读AI回复。USB音响音频链路走一根USB线、不走WiFi；拍照和文件走WiFi网络发送，安卓ADB、鸿蒙HDC反向端口。已真机验证：豆包拍照图片通道，WorkBuddy/DeepSeek/豆包桌面端对话。边界说明：WorkBuddy 桌面端图片/文件已端到端实测；ChatGPT/Codex 桌面端已接通图片/文件附件；DSH 插件保留图片/文件能力；DeepSeek 独立通道目前仅支持文字。
 
 项目主页
 https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
@@ -11,4 +11,4 @@ https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
 https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
 
 话题
-#AI助手 #鸿蒙 #效率工具 #开源 #桌面AI #USB音响
+#给你的AI装上眼睛耳朵嘴巴 #AI助手 #鸿蒙 #效率工具 #开源 #桌面AI #USB音响

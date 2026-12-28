@@ -27,6 +27,16 @@ if (-not (Test-Path -LiteralPath $configPath)) {
   Write-Output "Created local voice bridge config with a random token."
 }
 
+$localConfig = Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath | ConvertFrom-Json
+$configuredBridgePort = if ($localConfig.port) { [int]$localConfig.port } else { 17890 }
+try {
+  $pluginHealth = Invoke-RestMethod -Uri ("http://127.0.0.1:" + $configuredBridgePort + "/voice/health") -TimeoutSec 2
+  if ($pluginHealth.ok -eq $true -and $pluginHealth.standalone -ne $true) {
+    Write-Output ("DSH plugin voice bridge is already running on port " + $configuredBridgePort + "; skipping standalone.")
+    exit 0
+  }
+} catch {}
+
 $nodeModules = Join-Path $root "node_modules\classic-level"
 if (-not (Test-Path -LiteralPath $nodeModules)) {
   Write-Output "Installing voice bridge dependencies..."

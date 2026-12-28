@@ -1,8 +1,8 @@
 标题
-没有麦克风、没有音响？一部手机就够
+给你的AI装上眼睛、耳朵和嘴巴｜一部手机就够
 
 正文
-手机拍照点「拍这张」，照片通过USB直接送进电脑端AI，AI当场看图回答。手机还是AI的耳朵和嘴巴，也能当电脑的麦克风和音箱，USB一线连接，不走WiFi。开源测试版上线，GitHub搜小逸鸿蒙双模式。
+没有麦克风、没有音响？一部手机，给你的AI装上眼睛、耳朵和嘴巴，也做电脑的麦克风和音箱。拍照点「拍这张」，照片通过WiFi网络直接送进电脑端AI，当场看图回答；手机本地语音识别当耳朵，系统朗读当嘴巴；电脑没外设时，一部手机同时当麦克风和扬声器。USB音响音频走一根USB线、不走WiFi；拍照和文件走WiFi网络发送。能力边界：图片通道已真机验证的是豆包，WorkBuddy 桌面端图片/文件已端到端实测；ChatGPT/Codex 桌面端已接通图片/文件附件；DSH 插件保留图片/文件能力；DeepSeek 独立通道目前仅支持文字。开源测试版上线，GitHub搜AI助手，仓库laodou-xiaoyi/xiaoyi-harmony-voice。
 
 项目主页
 https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
@@ -11,4 +11,4 @@ https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/
 https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice
 
 话题
-#开源项目 #AI语音助手 #鸿蒙 #安卓 #USB音响 #小逸鸿蒙双模式
+#给你的AI装上眼睛耳朵嘴巴 #开源项目 #AI语音助手 #鸿蒙 #安卓 #USB音响 #AI助手

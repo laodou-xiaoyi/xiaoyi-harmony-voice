@@ -144,6 +144,22 @@ class VoiceActivity : Activity() {
     @Volatile private var streamVoiceLatest = ""
     @Volatile private var streamVoiceStartedAt = 0L
     @Volatile private var streamVoiceFirstPartialLogged = false
+    @Volatile private var streamVoiceLive = false
+
+    // Real-time dictation into the current editable PC field (WPS/Notepad/search bar).
+    // The session locks that field on the PC and only ever replaces the inserted suffix.
+    @Volatile private var liveSyncActive = false
+    private var liveSessionId = ""
+    @Volatile private var liveLastSentText = ""
+    private var liveQueuedText: String? = null
+    private val liveLock = Any()
+    @Volatile private var liveWorkerRunning = false
+    @Volatile private var liveWorkerThread: Thread? = null
+    @Volatile private var liveGen = 0
+    @Volatile private var liveProbeGen = 0
+    @Volatile private var liveFinalPending = false
+    @Volatile private var liveFinalText = ""
+    @Volatile private var suppressLiveWatcher = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -250,6 +266,8 @@ class VoiceActivity : Activity() {
     }
 
     override fun onDestroy() {
+        liveProbeGen += 1
+        try { endLiveSyncSession(true) } catch (e: Throwable) {}
         activityExiting = true
         ttsSpeakGen += 1
         ttsActiveUtterance = ""
@@ -434,7 +452,15 @@ class VoiceActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (state == "ready" && !dictationMode) {
-                    if (s.isNullOrEmpty()) sentTranscriptBaseline = ""
+                    val raw = s?.toString() ?: ""
+                    if (liveSyncActive) {
+                        sentTranscriptBaseline = raw
+                        if (!suppressLiveWatcher) {
+                            statusView.setTextColor(TEXT)
+                            statusView.text = "已改动，正在同步到电脑…"
+                            queueLiveSync(raw, final = false)
+                        }
+                    } else if (raw.isEmpty()) sentTranscriptBaseline = ""
                     updateChatInputControls()
                     // Manual typing/pasting grows a draft: follow the cursor.
                     followChatBottomIfNeeded()
@@ -561,10 +587,20 @@ class VoiceActivity : Activity() {
                 mainButton.setTextColor(OFF_TEXT)
             }
             "ready" -> {
-                mainButton.text = if (dictationMode) "开始听写" else "点一下，开始说话"
+                mainButton.text = when {
+                    dictationMode -> "开始听写"
+                    liveSyncActive -> "继续听写"
+                    else -> "点一下，开始说话"
+                }
                 mainButton.isEnabled = true
                 mainButton.background = rounded(GREEN, 28)
                 mainButton.setTextColor(INK)
+            }
+            "probing" -> {
+                mainButton.text = "正在确认电脑光标框…"
+                mainButton.isEnabled = false
+                mainButton.background = rounded(OFF, 28)
+                mainButton.setTextColor(OFF_TEXT)
             }
             "listening" -> {
                 statusView.text = "我在听，你直接说。"
@@ -574,14 +610,18 @@ class VoiceActivity : Activity() {
                 mainButton.setTextColor(INK)
             }
             "recording" -> {
-                statusView.text = "正在听…说完点“说完，发送”直接发出；想改就点文字。"
-                mainButton.text = "说完，发送"
+                statusView.text = if (streamVoiceLive) {
+                    "实时听写中 · 边说边写，不自动发送。勿在电脑里移动光标，点“停止听写”结束。"
+                } else {
+                    "正在听…说完点“说完，发送”直接发出；想改就点文字。"
+                }
+                mainButton.text = if (streamVoiceLive) "停止听写" else "说完，发送"
                 mainButton.isEnabled = true
                 mainButton.background = rounded(WARM, 28)
                 mainButton.setTextColor(INK)
             }
             "recognizing" -> {
-                mainButton.text = "正在识别…"
+                mainButton.text = if (streamVoiceLive) "正在完成听写…" else "正在识别…"
                 mainButton.isEnabled = false
                 mainButton.background = rounded(OFF, 28)
                 mainButton.setTextColor(OFF_TEXT)
@@ -617,8 +657,8 @@ class VoiceActivity : Activity() {
                 mainButton.setTextColor(INK)
             }
         }
-        cameraButton.isEnabled = s == "ready"
-        cameraButton.alpha = if (s == "ready") 1f else 0.4f
+        cameraButton.isEnabled = s == "ready" && !liveSyncActive
+        cameraButton.alpha = if (s == "ready" && !liveSyncActive) 1f else 0.4f
         if (::modeButton.isInitialized) {
             val canSwitch = s == "ready" || s == "dictating"
             modeButton.isEnabled = canSwitch
@@ -642,8 +682,8 @@ class VoiceActivity : Activity() {
         // Unified voice input: one screen only. No destination toggle or photo/file buttons.
         // The reply card is shown only when a supported chat reply is actually being awaited/received.
         modeButton.visibility = View.GONE
-        if (::replyView.isInitialized) replyView.visibility = if (replyVisible && !dictationMode) View.VISIBLE else View.GONE
-        if (::attachRow.isInitialized) attachRow.visibility = if (state == "ready" && !dictationMode) View.VISIBLE else View.GONE
+        if (::replyView.isInitialized) replyView.visibility = if (replyVisible && !dictationMode && !liveSyncActive) View.VISIBLE else View.GONE
+        if (::attachRow.isInitialized) attachRow.visibility = if (state == "ready" && !dictationMode && !liveSyncActive) View.VISIBLE else View.GONE
         val chromeVisible = if (imeVisible) View.GONE else View.VISIBLE
         subtitleView.visibility = chromeVisible
         detailView.visibility = chromeVisible
@@ -694,11 +734,15 @@ class VoiceActivity : Activity() {
         transcriptView.isFocusable = canEditTranscript
         transcriptView.isFocusableInTouchMode = canEditTranscript
         transcriptView.isCursorVisible = canEditTranscript
-        fileButton.isEnabled = state == "ready" && !dictationMode && !filePickerActive
+        fileButton.isEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
         fileButton.alpha = if (fileButton.isEnabled) 1f else 0.4f
-        if (::attachRow.isInitialized) attachRow.visibility = if (ready) View.VISIBLE else View.GONE
+        if (::attachRow.isInitialized) attachRow.visibility = if (ready && !liveSyncActive) View.VISIBLE else View.GONE
         val hasDraft = hasUnsentTranscript()
-        val showClear = !dictationMode && (state == "recording" || (state == "ready" && hasDraft))
+        val showClear = if (liveSyncActive) {
+            (state == "recording" && streamVoiceActive) || (state == "ready" && transcriptView.text.toString().isNotEmpty())
+        } else {
+            !dictationMode && (state == "recording" || (state == "ready" && hasDraft))
+        }
         if (::clearButton.isInitialized) {
             clearButton.visibility = if (showClear) View.VISIBLE else View.GONE
             clearButton.isEnabled = showClear
@@ -706,6 +750,7 @@ class VoiceActivity : Activity() {
         if (state == "ready") {
             mainButton.text = when {
                 dictationMode -> "开始听写"
+                liveSyncActive -> "继续听写"
                 hasDraft -> "发送"
                 else -> "点一下，开始说话"
             }
@@ -713,6 +758,10 @@ class VoiceActivity : Activity() {
     }
 
     private fun onModeClick() {
+        if (liveSyncActive) {
+            endLiveSyncSession(true)
+            statusView.text = "已结束实时听写。"
+        }
         if (state == "dictating") stopDictationStream(false)
         if (state != "ready") {
             statusView.text = "等这一句处理完再切换。"
@@ -764,8 +813,13 @@ class VoiceActivity : Activity() {
 
     private fun onMainClick() {
         when (state) {
-            "ready" -> if (dictationMode) startDictationStream() else if (hasUnsentTranscript()) sendDraftText() else startChatVoice()
-            "recording" -> if (streamVoiceActive) finishStreamingToReview(autoSend = true) else stopAndRecognize(autoSend = true)
+            "ready" -> when {
+                dictationMode -> startDictationStream()
+                liveSyncActive -> probeAndStartVoice()
+                hasUnsentTranscript() -> sendDraftText()
+                else -> probeAndStartVoice()
+            }
+            "recording" -> if (streamVoiceActive) finishStreamingToReview(autoSend = !streamVoiceLive) else stopAndRecognize(autoSend = true)
             "dictating" -> stopDictationStream(true)
             "error" -> loadModels()
         }
@@ -774,6 +828,8 @@ class VoiceActivity : Activity() {
     private fun openUsbAudioMode() {
         try {
             returningFromUsb = true
+            liveProbeGen += 1
+            endLiveSyncSession(true)
             replyPollGen += 1
             ttsSpeakGen += 1
             ttsActiveUtterance = ""
@@ -837,7 +893,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun onCameraClick() {
-        if (state != "ready") return
+        if (state != "ready" || liveSyncActive) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERMISSION)
             return
@@ -882,7 +938,7 @@ class VoiceActivity : Activity() {
 
 
     private fun pickFileForXiaoyi() {
-        if (state != "ready" || dictationMode || filePickerActive) return
+        if (state != "ready" || dictationMode || liveSyncActive || filePickerActive) return
         filePickerActive = true
         updateChatInputControls()
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -920,7 +976,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun sendSelectedFile(uri: Uri) {
-        if (state != "ready" || dictationMode) return
+        if (state != "ready" || dictationMode || liveSyncActive) return
         val meta = fileMeta(uri)
         val name = meta.first
         val size = meta.second
@@ -967,14 +1023,14 @@ class VoiceActivity : Activity() {
                             when (obj.optString("state")) {
                                 "partial" -> {
                                     val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + partial }
+                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
                                 }
                                 "done" -> {
                                     val answer = obj.optString("reply").trim()
                                     Log.i(TAG, "file reply after " + (System.currentTimeMillis() - started) + " ms, len=" + answer.length)
                                     ui.post {
                                         replyVisible = true
-                                        replyView.text = "AI：" + answer
+                                        replyView.text = "AI：" + cleanReplyForDisplay(answer)
                                         statusView.setTextColor(TEXT)
                                         statusView.text = "文件送达，AI正在回答…"
                                         applyModeVisibility()
@@ -1055,6 +1111,14 @@ class VoiceActivity : Activity() {
 
     private fun onClearClick() {
         if (dictationMode) return
+        if (liveSyncActive) {
+            if (state == "recording" && streamVoiceLive) {
+                cancelLiveStreamingAndClear()
+            } else if (state == "ready") {
+                clearLiveTranscript()
+            }
+            return
+        }
         if (state == "recording") {
             if (streamVoiceActive || streamVoiceStream != null) cancelStreamingAndClear() else cancelRecordingAndClear()
         } else if (state == "ready") clearDraft()
@@ -1081,7 +1145,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun clearDraft() {
-        if (state != "ready" || dictationMode) return
+        if (state != "ready" || dictationMode || liveSyncActive) return
         transcriptView.setText("")
         replyPollGen += 1
         replyVisible = false
@@ -1099,7 +1163,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun sendDraftText() {
-        if (state != "ready" || dictationMode || draftSending) return
+        if (state != "ready" || dictationMode || liveSyncActive || draftSending) return
         val text = textInTranscriptForSend()
         if (text.isEmpty()) {
             statusView.setTextColor(WARM)
@@ -1221,7 +1285,8 @@ class VoiceActivity : Activity() {
         val who = targetName
         Thread {
             val started = System.currentTimeMillis()
-            val deadline = started + 95000L
+            val deadline = started + 430000L
+            var lastWaitNotice = 0L
             try {
                 while (!activityExiting && gen == replyPollGen) {
                     if (System.currentTimeMillis() >= deadline) {
@@ -1232,7 +1297,7 @@ class VoiceActivity : Activity() {
                                 replyView.text = speaker + "（没有收到回复）"
                                 setState("ready")
                                 statusView.setTextColor(WARM)
-                                statusView.text = "没等到回复：等待回复超时（90秒），请到电脑查看，不会自动重发。"
+                                statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看，不会自动重发。"
                                 applyModeVisibility()
                                 updateChatInputControls()
                             }
@@ -1267,7 +1332,7 @@ class VoiceActivity : Activity() {
                                 ui.post {
                                     if (gen == replyPollGen && !activityExiting) {
                                         replyVisible = true
-                                        replyView.text = speaker + reply
+                                        replyView.text = speaker + cleanReplyForDisplay(reply)
                                         statusView.setTextColor(TEXT)
                                         statusView.text = "收到" + who + "回复 " + reply.length + " 字，正在朗读…"
                                         applyModeVisibility()
@@ -1283,7 +1348,7 @@ class VoiceActivity : Activity() {
                                 if (partial.isNotBlank()) ui.post {
                                     if (gen == replyPollGen && !activityExiting) {
                                         replyVisible = true
-                                        replyView.text = speaker + partial
+                                        replyView.text = speaker + cleanReplyForDisplay(partial)
                                         applyModeVisibility()
                                     }
                                 }
@@ -1302,6 +1367,18 @@ class VoiceActivity : Activity() {
                                     }
                                 }
                                 return@Thread
+                            }
+                        }
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - started
+                        if (elapsed >= 15000L && now - lastWaitNotice >= 5000L) {
+                            lastWaitNotice = now
+                            val sec = elapsed / 1000
+                            ui.post {
+                                if (gen == replyPollGen && state == "thinking" && !activityExiting) {
+                                    statusView.setTextColor(TEXT)
+                                    statusView.text = who + "还在想，已等 " + sec + " 秒，继续等…"
+                                }
                             }
                         }
                     } catch (e: Throwable) {
@@ -1350,14 +1427,14 @@ class VoiceActivity : Activity() {
                             when (obj.optString("state")) {
                                 "partial" -> {
                                     val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + partial }
+                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
                                 }
                                 "done" -> {
                                     val reply = obj.optString("reply").trim()
                                     Log.i(TAG, "photo reply after " + (System.currentTimeMillis() - started) + " ms, len=" + reply.length)
                                     ui.post {
                                         replyVisible = true
-                                        replyView.text = "AI：" + reply
+                                        replyView.text = "AI：" + cleanReplyForDisplay(reply)
                                         statusView.setTextColor(TEXT)
                                         statusView.text = "AI正在回答…"
                                         applyModeVisibility()
@@ -1604,13 +1681,346 @@ class VoiceActivity : Activity() {
         }.start()
     }
 
+    private fun probeAndStartVoice() {
+        if (state != "ready" || dictationMode) return
+        val probeGen = ++liveProbeGen
+        val oldSession = liveSessionId
+        val oldWorker = liveWorkerThread
+        val hadLive = liveSyncActive || oldSession.isNotEmpty()
+        // Invalidate any previous live progress locally; the background thread
+        // waits for the old update worker, closes the old session, then probes the new target.
+        liveGen += 1
+        liveSyncActive = false
+        liveSessionId = ""
+        synchronized(liveLock) {
+            liveQueuedText = null
+            liveWorkerRunning = false
+        }
+        liveFinalPending = false
+        liveFinalText = ""
+        liveLastSentText = ""
+        streamVoiceLive = false
+        pendingUtterance = ""
+        replyPollGen += 1
+        replyVisible = false
+        replyView.text = "AI：…"
+        suppressLiveWatcher = true
+        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        applyModeVisibility()
+        setState("probing")
+        statusView.text = "正在确认电脑光标框…"
+        updateChatInputControls()
+        Thread {
+            try { oldWorker?.join(600) } catch (e: InterruptedException) {}
+            if (hadLive && oldSession.isNotEmpty()) {
+                try {
+                    httpPostDictation(bridgeBase + "/voice/live/end", JSONObject().put("sessionId", oldSession).toString())
+                } catch (e: Throwable) {
+                    Log.w(TAG, "live end before probe failed " + e.javaClass.simpleName)
+                }
+            }
+            val reply = try {
+                httpPostDictation(bridgeBase + "/voice/live/start", "{}")
+            } catch (e: Throwable) {
+                Log.w(TAG, "live probe failed " + e.javaClass.simpleName)
+                null
+            }
+            val obj = if (reply != null) try { JSONObject(reply.body) } catch (e: Throwable) { JSONObject() } else JSONObject()
+            if (activityExiting || probeGen != liveProbeGen) return@Thread
+            ui.post {
+                if (activityExiting || probeGen != liveProbeGen || state != "probing") return@post
+                if (reply == null) {
+                    setState("ready")
+                    statusView.setTextColor(WARM)
+                    statusView.text = "连接电脑语音桥失败，请检查连接与口令。"
+                    updateChatInputControls()
+                    return@post
+                }
+                if (reply.code !in 200..299 || !obj.optBoolean("ok", false)) {
+                    val code = obj.optString("code")
+                    val err = obj.optString("error").ifBlank {
+                        if (reply.code == 401) "口令不对，请检查 bridge.txt" else "电脑返回 " + reply.code
+                    }
+                    setState("ready")
+                    statusView.setTextColor(WARM)
+                    statusView.text = if (code == "TARGET_NOT_EDITABLE") {
+                        "电脑当前没有可写入的光标框，请先点进 WPS、表格、记事本或搜索栏。"
+                    } else {
+                        "确认电脑光标框失败：" + err
+                    }
+                    updateChatInputControls()
+                    return@post
+                }
+                if (obj.optBoolean("live", false)) {
+                    liveSyncActive = true
+                    liveSessionId = obj.optString("sessionId")
+                    liveLastSentText = ""
+                    synchronized(liveLock) {
+                        liveQueuedText = null
+                        liveWorkerRunning = false
+                    }
+                    liveFinalPending = false
+                    liveFinalText = ""
+                    liveGen += 1
+                    if (!startStreamingVoice(true)) {
+                        endLiveSyncSession(true)
+                        setState("ready")
+                        statusView.setTextColor(WARM)
+                        statusView.text = "实时听写需要流式识别模型；当前模型未加载。"
+                        updateChatInputControls()
+                    }
+                } else {
+                    liveSyncActive = false
+                    liveSessionId = ""
+                    if (!startStreamingVoice(false)) startRecording()
+                }
+            }
+        }.start()
+    }
+
+    private fun queueLiveSync(text: String, final: Boolean) {
+        if (!liveSyncActive || liveSessionId.isEmpty()) return
+        val gen = liveGen
+        val session = liveSessionId
+        var startThread: Thread? = null
+        synchronized(liveLock) {
+            liveQueuedText = text
+            if (final) {
+                liveFinalText = text
+                liveFinalPending = true
+            } else {
+                liveFinalPending = false
+                liveFinalText = ""
+            }
+            if (liveWorkerRunning) return
+            liveWorkerRunning = true
+            val worker = Thread {
+                try {
+                    while (true) {
+                        val next: String
+                        synchronized(liveLock) {
+                            if (!liveSyncActive || gen != liveGen || liveQueuedText == null) {
+                                if (gen == liveGen) liveWorkerRunning = false
+                                return@Thread
+                            }
+                            next = liveQueuedText as String
+                            liveQueuedText = null
+                        }
+                        if (next == liveLastSentText) {
+                            var ack = false
+                            synchronized(liveLock) {
+                                if (liveFinalPending && liveFinalText == next) {
+                                    liveFinalPending = false
+                                    ack = true
+                                }
+                            }
+                            if (ack) {
+                                ui.post {
+                                    if (liveSyncActive && gen == liveGen && state != "recording") {
+                                        statusView.setTextColor(TEXT)
+                                        statusView.text = "听写完成 · 已同步到电脑，可继续改字，不自动发送"
+                                    }
+                                }
+                            }
+                            synchronized(liveLock) {
+                                if (!liveSyncActive || gen != liveGen || liveQueuedText == null) {
+                                    if (gen == liveGen) liveWorkerRunning = false
+                                    return@Thread
+                                }
+                            }
+                            continue
+                        }
+                        val reply = try {
+                            httpPostDictation(
+                                bridgeBase + "/voice/live/update",
+                                JSONObject().put("sessionId", session).put("text", next).toString()
+                            )
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "live update failed " + e.javaClass.simpleName)
+                            null
+                        }
+                        if (!liveSyncActive || gen != liveGen) {
+                            synchronized(liveLock) { if (gen == liveGen) liveWorkerRunning = false }
+                            return@Thread
+                        }
+                        if (reply == null) {
+                            ui.post { if (gen == liveGen) failLiveSync(gen, "实时同步连接中断，已停止同步") }
+                            return@Thread
+                        }
+                        val obj = try { JSONObject(reply.body) } catch (e: Throwable) { JSONObject() }
+                        if (reply.code !in 200..299 || !obj.optBoolean("ok", false)) {
+                            val code = obj.optString("code")
+                            val err = obj.optString("error").ifBlank {
+                                if (reply.code == 401) "口令不对，请检查 bridge.txt" else "电脑返回 " + reply.code
+                            }
+                            val msg = when (code) {
+                                "SYNC_TARGET_CHANGED" -> "电脑光标框变了，已停止同步"
+                                "SYNC_NOT_STARTED" -> "实时同步已失效，已停止同步"
+                                "text_too_long" -> "实时听写内容过长，已停止同步"
+                                else -> "实时写入失败：" + err
+                            }
+                            ui.post { if (gen == liveGen) failLiveSync(gen, msg) }
+                            return@Thread
+                        }
+                        liveLastSentText = next
+                        var finalAck = false
+                        synchronized(liveLock) {
+                            if (liveFinalPending && liveFinalText == next) {
+                                liveFinalPending = false
+                                finalAck = true
+                            }
+                        }
+                        if (finalAck) {
+                            ui.post {
+                                if (liveSyncActive && gen == liveGen && state != "recording") {
+                                    statusView.setTextColor(TEXT)
+                                    statusView.text = "听写完成 · 已同步到电脑，可继续改字，不自动发送"
+                                }
+                            }
+                        } else if (gen == liveGen && state == "ready" && transcriptView.text.toString() == next) {
+                            ui.post {
+                                if (liveSyncActive && gen == liveGen && state == "ready") {
+                                    statusView.setTextColor(TEXT)
+                                    statusView.text = "已同步修改 · 不会自动发送"
+                                }
+                            }
+                        }
+                        synchronized(liveLock) {
+                            if (!liveSyncActive || gen != liveGen || liveQueuedText == null) {
+                                if (gen == liveGen) liveWorkerRunning = false
+                                return@Thread
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    synchronized(liveLock) { if (gen == liveGen) liveWorkerRunning = false }
+                    ui.post { if (gen == liveGen) failLiveSync(gen, "实时同步出错，已停止同步") }
+                }
+            }
+            liveWorkerThread = worker
+            startThread = worker
+        }
+        startThread?.start()
+    }
+
+    private fun failLiveSync(expectedGen: Int, message: String) {
+        if (expectedGen != liveGen) return
+        abortLiveSync(message)
+    }
+
+    private fun abortLiveSync(message: String) {
+        val oldSid = liveSessionId
+        liveGen += 1
+        liveSyncActive = false
+        liveSessionId = ""
+        synchronized(liveLock) {
+            liveQueuedText = null
+            liveWorkerRunning = false
+        }
+        liveFinalPending = false
+        liveFinalText = ""
+        if (oldSid.isNotEmpty()) {
+            Thread {
+                try {
+                    httpPostDictation(bridgeBase + "/voice/live/end", JSONObject().put("sessionId", oldSid).toString())
+                } catch (e: Throwable) {}
+            }.start()
+        }
+        streamVoiceActive = false
+        streamVoiceGen += 1
+        streamVoiceLive = false
+        try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
+        val stream = streamVoiceStream
+        streamVoiceStream = null
+        val capture = streamVoiceThread
+        if (stream != null) {
+            Thread {
+                try { capture?.join(500) } catch (e: InterruptedException) {}
+                try { stream.release() } catch (e: Throwable) {}
+            }.start()
+        }
+        if (state == "recording" || state == "recognizing" || state == "probing") setState("ready")
+        sentTranscriptBaseline = transcriptView.text.toString()
+        replyVisible = false
+        applyModeVisibility()
+        statusView.setTextColor(WARM)
+        statusView.text = message
+        updateChatInputControls()
+    }
+
+    private fun endLiveSyncSession(sendEnd: Boolean = true) {
+        val sid = liveSessionId
+        val oldWorker = liveWorkerThread
+        val hadLive = liveSyncActive || sid.isNotEmpty()
+        liveGen += 1
+        liveSyncActive = false
+        liveSessionId = ""
+        synchronized(liveLock) {
+            liveQueuedText = null
+            liveWorkerRunning = false
+        }
+        liveFinalPending = false
+        liveFinalText = ""
+        liveLastSentText = ""
+        streamVoiceLive = false
+        if (hadLive && ::transcriptView.isInitialized) sentTranscriptBaseline = transcriptView.text.toString()
+        if (sendEnd && sid.isNotEmpty()) {
+            Thread {
+                try { oldWorker?.join(600) } catch (e: InterruptedException) {}
+                try {
+                    httpPostDictation(bridgeBase + "/voice/live/end", JSONObject().put("sessionId", sid).toString())
+                } catch (e: Throwable) {
+                    Log.w(TAG, "live end failed " + e.javaClass.simpleName)
+                }
+            }.start()
+        }
+    }
+
+    private fun clearLiveTranscript() {
+        if (!liveSyncActive || state != "ready") return
+        suppressLiveWatcher = true
+        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        statusView.setTextColor(TEXT)
+        statusView.text = "已清除，电脑里的同步文字也删了"
+        queueLiveSync("", final = false)
+        updateChatInputControls()
+    }
+
+    private fun cancelLiveStreamingAndClear() {
+        if (state != "recording") return
+        streamVoiceActive = false
+        streamVoiceGen += 1
+        streamVoiceLive = false
+        try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
+        val stream = streamVoiceStream
+        streamVoiceStream = null
+        val capture = streamVoiceThread
+        if (stream != null) {
+            Thread {
+                try { capture?.join(600) } catch (e: InterruptedException) {}
+                try { stream.release() } catch (e: Throwable) {}
+            }.start()
+        }
+        streamVoiceLatest = ""
+        suppressLiveWatcher = true
+        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        setState("ready")
+        statusView.setTextColor(TEXT)
+        statusView.text = "已清除，电脑里的同步文字也删了"
+        queueLiveSync("", final = false)
+        updateChatInputControls()
+    }
+
     private fun startChatVoice() {
-        if (onlineAsr != null && startStreamingChat()) return
+        if (onlineAsr != null && startStreamingVoice(false)) return
         startRecording()
     }
 
-    /** Chat-only streaming Zipformer. Dictation still uses the offline SenseVoice pipeline. */
-    private fun startStreamingChat(): Boolean {
+    /** Streaming Zipformer for both AI chat and live dictation into ordinary PC edit fields. */
+    private fun startStreamingVoice(live: Boolean): Boolean {
         val recognizer = onlineAsr ?: return false
         val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return false
@@ -1645,6 +2055,7 @@ class VoiceActivity : Activity() {
         streamVoiceFirstPartialLogged = false
         streamVoiceAudio = rec
         streamVoiceStream = stream
+        streamVoiceLive = live
         streamVoiceActive = true
         transcriptView.clearFocus()
         try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(transcriptView.windowToken, 0) } catch (e: Throwable) {}
@@ -1655,11 +2066,17 @@ class VoiceActivity : Activity() {
         replyView.text = "AI：…"
         applyModeVisibility()
         chatFollowBottom = true
-        transcriptView.setText("")
+        suppressLiveWatcher = true
+        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
         sentTranscriptBaseline = ""
         chatScrollView.scrollTo(0, 0)
         setState("recording")
-        statusView.text = "正在听，边说边出字…说完点“说完，发送”直接发出；想改就点文字。"
+        statusView.text = if (live) {
+            "实时听写中 · 边说边写，不自动发送。勿在电脑里移动光标，点“停止听写”结束。"
+        } else {
+            "正在听，边说边出字…说完点“说完，发送”直接发出；想改就点文字。"
+        }
+        val liveSessionGen = liveGen
         streamVoiceThread = Thread {
             val buf = ShortArray(512)
             try {
@@ -1678,11 +2095,16 @@ class VoiceActivity : Activity() {
                                 streamVoiceFirstPartialLogged = true
                                 Log.i(TAG, "streaming first partial after " + (System.currentTimeMillis() - streamVoiceStartedAt) + " ms")
                             }
-                            val shown = if (text.isEmpty()) "" else "你：" + text
+                            val shown = if (live) text else if (text.isEmpty()) "" else "你：" + text
                             ui.post {
                                 if (gen == streamVoiceGen && streamVoiceActive && state == "recording") {
-                                    transcriptView.setText(shown)
+                                    suppressLiveWatcher = true
+                                    try { transcriptView.setText(shown) } finally { suppressLiveWatcher = false }
                                     try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
+                                    if (live) {
+                                        sentTranscriptBaseline = text
+                                        queueLiveSync(text, final = false)
+                                    }
                                 }
                             }
                         }
@@ -1702,10 +2124,14 @@ class VoiceActivity : Activity() {
                             streamVoiceStream = null
                             streamVoiceAudio = null
                         }
-                        setState("ready")
-                        sentTranscriptBaseline = ""
-                        statusView.text = "流式识别失败，可再点一下重试。"
-                        updateChatInputControls()
+                        if (live && liveSyncActive && liveSessionGen == liveGen) {
+                            abortLiveSync("流式识别失败，已停止同步")
+                        } else {
+                            setState("ready")
+                            sentTranscriptBaseline = ""
+                            statusView.text = "流式识别失败，可再点一下重试。"
+                            updateChatInputControls()
+                        }
                     }
                 }
             } finally {
@@ -1714,17 +2140,19 @@ class VoiceActivity : Activity() {
                 if (streamVoiceThread === Thread.currentThread()) streamVoiceThread = null
             }
         }.also { it.start() }
-        Log.i(TAG, "streaming chat started, gen=" + gen)
+        Log.i(TAG, "streaming voice started, live=" + live + " gen=" + gen)
         return true
     }
 
     private fun finishStreamingToReview(autoSend: Boolean = false) {
         if (state != "recording" || !streamVoiceActive) return
+        val wasLive = streamVoiceLive
+        val liveSessionGen = liveGen
         streamVoiceActive = false
         streamVoiceGen += 1
         try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
         setState("recognizing")
-        statusView.text = "正在识别，请稍候…"
+        statusView.text = if (wasLive) "正在完成听写…" else "正在识别，请稍候…"
         val stream = streamVoiceStream
         val recognizer = onlineAsr
         val capture = streamVoiceThread
@@ -1746,6 +2174,33 @@ class VoiceActivity : Activity() {
                 }
             }
             if (activityExiting) return@Thread
+            if (wasLive) {
+                ui.post {
+                    if (!liveSyncActive || liveSessionGen != liveGen) return@post
+                    if (finalText.isBlank()) {
+                        suppressLiveWatcher = true
+                        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+                        sentTranscriptBaseline = ""
+                        setState("ready")
+                        streamVoiceLive = false
+                        statusView.text = "没听清，点一下继续听写。"
+                        queueLiveSync("", final = false)
+                        updateChatInputControls()
+                    } else {
+                        Log.i(TAG, "live dictation final: " + finalText)
+                        suppressLiveWatcher = true
+                        try { transcriptView.setText(finalText) } finally { suppressLiveWatcher = false }
+                        try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
+                        sentTranscriptBaseline = finalText
+                        setState("ready")
+                        streamVoiceLive = false
+                        statusView.text = "听写完成 · 正在同步最后文字…"
+                        queueLiveSync(finalText, final = true)
+                        updateChatInputControls()
+                    }
+                }
+                return@Thread
+            }
             if (finalText.isBlank()) {
                 ui.post {
                     transcriptView.setText("")
@@ -1763,6 +2218,8 @@ class VoiceActivity : Activity() {
     /** User tapped the transcript while streaming: cancel capture and keep the current hypothesis editable. */
     private fun freezeStreamingToEditableDraft() {
         if (state != "recording" || !streamVoiceActive) return
+        val wasLive = streamVoiceLive
+        val liveSessionGen = liveGen
         val text = streamVoiceLatest.trim()
         streamVoiceActive = false
         streamVoiceGen += 1
@@ -1775,14 +2232,32 @@ class VoiceActivity : Activity() {
             try { stream?.release() } catch (e: Throwable) {}
         }.start()
         setState("ready")
-        sentTranscriptBaseline = ""
-        val fixed = fixName(text)
-        transcriptView.setText(if (fixed.isEmpty()) "" else "你：" + fixed)
-        if (fixed.isNotEmpty()) {
-            try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
+        if (wasLive) {
+            streamVoiceLive = false
+            suppressLiveWatcher = true
+            try { transcriptView.setText(text) } finally { suppressLiveWatcher = false }
+            sentTranscriptBaseline = text
+            if (text.isNotEmpty()) {
+                try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
+            }
+            if (liveSyncActive && liveSessionGen == liveGen) {
+                queueLiveSync(text, final = true)
+                statusView.text = "已停下 · 改字会实时同步到电脑"
+            } else {
+                statusView.text = "已停下，未连接到电脑。"
+            }
+            updateChatInputControls()
+            applyModeVisibility()
+        } else {
+            sentTranscriptBaseline = ""
+            val fixed = fixName(text)
+            transcriptView.setText(if (fixed.isEmpty()) "" else "你：" + fixed)
+            if (fixed.isNotEmpty()) {
+                try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
+            }
+            statusView.text = "已停下，改好点“发送”。"
+            updateChatInputControls()
         }
-        statusView.text = "已停下，改好点“发送”。"
-        updateChatInputControls()
         transcriptView.post {
             try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(transcriptView, InputMethodManager.SHOW_IMPLICIT) } catch (e: Throwable) {}
         }
@@ -2064,7 +2539,7 @@ class VoiceActivity : Activity() {
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 2500
-            conn.readTimeout = 15000
+            conn.readTimeout = 30000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (bridgeToken.isNotEmpty()) conn.setRequestProperty("X-Xiaoyi-Token", bridgeToken)
@@ -2301,14 +2776,14 @@ class VoiceActivity : Activity() {
                             when (obj.optString("state")) {
                                 "partial" -> {
                                     val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + partial }
+                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
                                 }
                                 "done" -> {
                                     val reply = obj.optString("reply").trim()
                                     Log.i(TAG, "reply after " + (System.currentTimeMillis() - started) + " ms, len=" + reply.length)
                                     ui.post {
                                         if (!fromDraft) transcriptView.setText("你：" + text)
-                                        replyView.text = "AI：" + reply
+                                        replyView.text = "AI：" + cleanReplyForDisplay(reply)
                                         setState("speaking")
                                         statusView.text = "AI正在回答…"
                                     }
@@ -2515,6 +2990,26 @@ class VoiceActivity : Activity() {
         s = Regex("""\s+""").replace(s, " ").trim()
         if (s.length > 900) s = s.substring(0, 900)
         return s.ifBlank { "我这边收到回复了，但内容暂时没法朗读。" }
+    }
+
+    private fun cleanReplyForDisplay(input: String): String {
+        var s = input.replace("\r\n", "\n").replace('\r', '\n')
+        s = s.replace(Regex("```[a-zA-Z0-9_+-]*\n?"), "")
+        s = s.replace(Regex("!\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
+        s = s.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+        s = s.replace(Regex("(?m)^[ \\t]{0,3}#{1,6}[ \\t]+"), "")
+        s = s.replace(Regex("(?m)^[ \\t]*>[ \\t]?"), "")
+        s = s.replace(Regex("(?m)^[ \\t]*([-*_][ \\t]*){3,}$"), "")
+        s = s.replace(Regex("\\*\\*([^*\\n]+)\\*\\*"), "$1")
+        s = s.replace(Regex("__([^_\\n]+)__"), "$1")
+        s = s.replace(Regex("(^|[^*])\\*([^*\\n]+)\\*"), "$1$2")
+        s = s.replace(Regex("`([^`\\n]+)`"), "$1")
+        s = s.replace(Regex("(?m)^[ \\t]*[-*+][ \\t]+"), "• ")
+        s = s.replace(Regex("(?m)^[ \\t]*\\|?[ \\t]*:?-{3,}:?[ \\t]*(\\|[ \\t]*:?-{3,}:?[ \\t]*)+\\|?[ \\t]*$"), "")
+        s = s.replace("|", " ")
+        s = s.replace(Regex("[ \\t]+\\n"), "\n")
+        s = s.replace(Regex("\\n{3,}"), "\n\n")
+        return s.trim()
     }
 
     private fun speak(text: String) {

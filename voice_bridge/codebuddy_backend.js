@@ -98,7 +98,7 @@ export function askCodebuddy(text, options = {}) {
   }
   const model = String(options.model || "deepseek-v4.1-flash")
   const cwd = String(options.cwd || process.cwd())
-  const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 90000)
+  const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 420000)
   const args = buildCodebuddyArgs(entry, text, {
     model,
     effort: options.effort,

@@ -49,13 +49,13 @@
     {
       "id": "workbuddy",
       "name": "WorkBuddy AI",
-      "channel": "codebuddy-cli",
+      "channel": "uia",
       "verified": true,
       "match": { "exe": ["WorkBuddy-app.exe", "WorkBuddyAI-app.exe"], "titleContains": ["WorkBuddy"] },
       "send": true,
       "focusFallback": "window",
-      "reply": { "strategy": "codebuddy-cli" },
-      "attachments": { "image": false, "file": false }
+      "reply": { "strategy": "workbuddy-local", "pollMs": 300, "timeoutMs": 420000 },
+      "attachments": { "image": true, "file": true, "flow": "generic", "blind": true }
     },
     {
       "id": "chatgpt-desktop",
@@ -72,7 +72,7 @@
       },
       "send": true,
       "reply": { "strategy": "chatgpt-desktop", "pollMs": 300, "stablePolls": 3 },
-      "attachments": { "image": false, "file": false }
+      "attachments": { "image": true, "file": true, "flow": "generic" }
     },
     {
       "id": "yuanbao",

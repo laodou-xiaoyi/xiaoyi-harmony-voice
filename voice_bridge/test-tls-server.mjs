@@ -1,15 +1,48 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import https from "node:https"
+import os from "node:os"
 import path from "node:path"
+import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { apply } from "./index.js"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const cert = process.env.XIAOYI_TEST_CERT || path.join(here, "tls", "bridge-cert.pem")
-const key = process.env.XIAOYI_TEST_KEY || path.join(here, "tls", "bridge-key.pem")
+let cert = process.env.XIAOYI_TEST_CERT || path.join(here, "tls", "bridge-cert.pem")
+let key = process.env.XIAOYI_TEST_KEY || path.join(here, "tls", "bridge-key.pem")
+let tempDir = ""
 if (!fs.existsSync(cert) || !fs.existsSync(key)) {
-  console.log("TLS_SERVER_TESTS_SKIPPED (provide XIAOYI_TEST_CERT and XIAOYI_TEST_KEY to run)")
+  const candidates = [
+    process.env.OPENSSL_EXE,
+    "openssl",
+    "C:/Program Files/Git/usr/bin/openssl.exe",
+    "C:/Program Files/Git/ucrt64/bin/openssl.exe",
+    "/usr/bin/openssl",
+  ].filter(Boolean)
+  let openssl = ""
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ["version"], { encoding: "utf8", timeout: 5000 })
+    if (!probe.error && probe.status === 0) { openssl = candidate; break }
+  }
+  if (openssl) {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "xiaoyi-tls-test-"))
+    cert = path.join(tempDir, "cert.pem")
+    key = path.join(tempDir, "key.pem")
+    const gen = spawnSync(openssl, [
+      "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+      "-keyout", key, "-out", cert, "-days", "1",
+      "-subj", "/CN=localhost",
+      "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+    ], { encoding: "utf8", timeout: 15000 })
+    if (gen.error || gen.status !== 0 || !fs.existsSync(cert) || !fs.existsSync(key)) {
+      try { fs.rmSync(tempDir, { recursive: true, force: true }) } catch {}
+      tempDir = ""
+      cert = ""; key = ""
+    }
+  }
+}
+if (!cert || !key || !fs.existsSync(cert) || !fs.existsSync(key)) {
+  console.log("TLS_SERVER_TESTS_SKIPPED (provide XIAOYI_TEST_CERT/XIAOYI_TEST_KEY or install OpenSSL)")
   process.exit(0)
 }
 const PORT = 17896, TOKEN = "tls-integration-test-token"
@@ -42,4 +75,5 @@ try {
   console.log("TLS_SERVER_TESTS_PASS")
 } finally {
   for (const d of effects) { try { await d() } catch {} }
+  if (tempDir) { try { fs.rmSync(tempDir, { recursive: true, force: true }) } catch {} }
 }

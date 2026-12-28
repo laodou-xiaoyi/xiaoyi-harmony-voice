@@ -65,4 +65,26 @@ const base = {
   assert.equal(r.text, "第一段回答\n工具后第二段")
 }
 
+// 4) 图片消息没有文本锚点：按基线找出本轮新出现的 ChatGPT 标记并提取回复
+{
+  const oldMarker = T("a-marker-old", "ChatGPT 说：", 572, 100, 2, 1)
+  const oldText = T("a-old", "旧回答", 572, 102, 600, 21)
+  const baseline = { ...base, elements: [oldMarker, oldText] }
+  const imageReply = {
+    ...base,
+    elements: [
+      oldMarker, oldText,
+      T("u-image", "你说：", 1307, 300, 2, 1),
+      T("a-marker-new", "ChatGPT 说：", 572, 700, 2, 1),
+      T("a-new", "照片里是一张宣传卡片", 572, 702, 600, 21),
+      { type: "ControlType.Edit", name: "使用 ChatGPT 工作", x: 584, y: 932, w: 713, h: 40, rid: "composer" }
+    ]
+  }
+  const r = extractChatGptDesktopReply(imageReply, baseline, "", "image")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "照片里是一张宣传卡片")
+  const none = extractChatGptDesktopReply(baseline, baseline, "", "image")
+  assert.equal(none.ok, false)
+}
+
 console.log("CHATGPT_DESKTOP_EXTRACT_TESTS_PASS")

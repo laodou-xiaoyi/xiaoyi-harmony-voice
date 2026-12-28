@@ -16,6 +16,8 @@
     "index.js",
     "standalone.mjs",
     "codebuddy_backend.js",
+    "workbuddy_desktop.js",
+    "reply_format.js",
     "bridge.config.example.json",
     "dictation.js",
     "registry.js",
@@ -35,7 +37,7 @@
   ],
   "scripts": {
     "start": "node standalone.mjs",
-    "test": "node test-dictation.mjs && node test-registry.mjs && node test-reply-engine.mjs && node test-codebuddy-backend.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
+    "test": "node test-dictation.mjs && node test-live-dictation.mjs && node test-reply-format.mjs && node test-registry.mjs && node test-workbuddy-desktop.mjs && node test-reply-engine.mjs && node test-codebuddy-backend.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
   },
   "dependencies": {
     "classic-level": "^1.4.1"

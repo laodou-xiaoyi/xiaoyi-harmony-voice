@@ -134,7 +134,7 @@ export function extractReply(snapshot, baseline, { profile, questionText, mode }
     return { ok: r.ok, text: r.text, reason: r.reason, entryCount: r.entryCount, terminal: r.terminal === true, generating: !r.ok && r.reason === "generating" }
   }
   if (strategy === "chatgpt-desktop") {
-    const r = extractChatGptDesktopReply(snapshot, baseline, questionText)
+    const r = extractChatGptDesktopReply(snapshot, baseline, questionText, mode)
     return { ok: r.ok, text: r.text, reason: r.reason, entryCount: r.entryCount, generating: r.generating === true }
   }
   return extractBaselineDiffReply(snapshot, baseline, { questionText, profile })
@@ -152,7 +152,8 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
   const reply = profile && profile.reply ? profile.reply : {}
   const pollMs = reply.pollMs ?? 300
   const stablePolls = reply.stablePolls ?? 3
-  const deadline = Date.now() + (Number.isFinite(timeoutMs) ? timeoutMs : (reply.timeoutMs ?? 90000))
+  const limitMs = Number.isFinite(timeoutMs) ? timeoutMs : (reply.timeoutMs ?? 420000)
+  const deadline = Date.now() + limitMs
   const name = profile && profile.name ? profile.name : "AI"
   const hasHwnd = !!(baseline && Number.isFinite(baseline.hwnd) && baseline.hwnd > 0)
   const titleContains = !hasHwnd && profile && profile.match && profile.match.titleContains ? profile.match.titleContains : []
@@ -229,7 +230,8 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
       if (spent < pollMs) await sleep(pollMs - spent)
     }
     if (job.state === "pending") {
-      failJob(job, "等" + name + "回复超时（90秒），请到电脑查看。", true)
+      const limitMinutes = Math.max(1, Math.round(limitMs / 60000))
+      failJob(job, "等" + name + "回复超时（" + limitMinutes + "分钟），请到电脑查看。", true)
       log("[xiaoyi-voice-bridge] reply timeout requestId=" + job.requestId + " target=" + (profile && profile.id))
     }
   } catch (err) {

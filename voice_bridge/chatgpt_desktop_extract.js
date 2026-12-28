@@ -85,19 +85,39 @@ export function findChatGptQuestion(snapshot, questionText) {
   return candidates.sort((a, b) => (b.y + b.h) - (a.y + a.h))[0] || null
 }
 
-export function extractChatGptDesktopReply(snapshot, baseline, questionText) {
+export function extractChatGptDesktopReply(snapshot, baseline, questionText, mode = "text") {
   if (!snapshot || snapshot.ok !== true || !Array.isArray(snapshot.elements)) return { ok: false, reason: "no_snapshot" }
   if (isChatGptDesktopGenerating(snapshot)) return { ok: false, reason: "generating", generating: true }
-  const q = findChatGptQuestion(snapshot, questionText)
-  if (!q) return { ok: false, reason: "question_not_found" }
   const els = snapshot.elements.filter(e => e && e.offscreen !== true && finiteRect(e))
   const composer = getComposerRect(snapshot)
   const composerTop = composer ? composer.y - 8 : 930
-  const qBottom = q.y + q.h
-  const markers = els.filter(e => isText(e) && ASSISTANT_MARKER.test(e.name.trim()) && e.y >= qBottom - 2 && e.y < composerTop)
-    .sort((a, b) => a.y - b.y)
-  if (!markers.length) return { ok: false, reason: "no_new_answer_text" }
-  const firstMarkerY = markers[0].y
+  let firstMarkerY = null
+  let markerCount = 0
+  if (mode === "image") {
+    const allMarkers = els.filter(e => isText(e) && ASSISTANT_MARKER.test(e.name.trim()) && e.y < composerTop)
+      .sort((a, b) => a.y - b.y)
+    if (!allMarkers.length) return { ok: false, reason: "no_new_answer_text" }
+    const baseEls = baseline && Array.isArray(baseline.elements) ? baseline.elements.filter(e => e && e.offscreen !== true && finiteRect(e)) : []
+    const baseMarkers = baseEls.filter(e => isText(e) && ASSISTANT_MARKER.test(e.name.trim()))
+    const baseRids = new Set(baseMarkers.map(e => e.rid).filter(Boolean))
+    const baseMaxY = baseMarkers.length ? Math.max(...baseMarkers.map(e => e.y)) : Number.NEGATIVE_INFINITY
+    const fresh = allMarkers.filter(e => {
+      if (e.rid && baseRids.size) return !baseRids.has(e.rid)
+      return Number.isFinite(baseMaxY) ? e.y > baseMaxY + 2 : true
+    })
+    if (!fresh.length) return { ok: false, reason: "no_new_answer_text" }
+    firstMarkerY = fresh[0].y
+    markerCount = fresh.length
+  } else {
+    const q = findChatGptQuestion(snapshot, questionText)
+    if (!q) return { ok: false, reason: "question_not_found" }
+    const qBottom = q.y + q.h
+    const markers = els.filter(e => isText(e) && ASSISTANT_MARKER.test(e.name.trim()) && e.y >= qBottom - 2 && e.y < composerTop)
+      .sort((a, b) => a.y - b.y)
+    if (!markers.length) return { ok: false, reason: "no_new_answer_text" }
+    firstMarkerY = markers[0].y
+    markerCount = markers.length
+  }
   const statusRects = (Array.isArray(snapshot.buttonRects) ? snapshot.buttonRects : []).filter(b => b && STATUS_BUTTON.test(String(b.name || "").trim()))
   const nextUserMarker = els.filter(e => isText(e) && USER_MARKER.test(e.name.trim()) && e.y > firstMarkerY && e.y < composerTop)
     .sort((a, b) => a.y - b.y)[0] || null
@@ -108,7 +128,7 @@ export function extractChatGptDesktopReply(snapshot, baseline, questionText) {
     const name = normalizeComparable(e.name)
     if (!name || ASSISTANT_MARKER.test(name) || USER_MARKER.test(name) || TIME_LINE.test(name) || STATUS_TEXT.test(name)) return false
     if (statusRects.some(r => intersects(e, r))) return false
-    if (isRightSide(e, composer) && normalizeAnchor(name) === normalizeAnchor(questionText)) return false
+    if (questionText && isRightSide(e, composer) && normalizeAnchor(name) === normalizeAnchor(questionText)) return false
     return true
   }).sort((a, b) => (a.y - b.y) || (a.x - b.x) || (b.w * b.h - a.w * a.h))
   const out = []
@@ -120,5 +140,5 @@ export function extractChatGptDesktopReply(snapshot, baseline, questionText) {
   }
   const text = out.join("\n").trim()
   if (!text) return { ok: false, reason: "no_new_answer_text" }
-  return { ok: true, text, entryCount: nodes.length, markers: markers.length, generating: false }
+  return { ok: true, text, entryCount: nodes.length, markers: markerCount, generating: false }
 }

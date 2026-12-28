@@ -1,6 +1,6 @@
 # 小逸鸿蒙版（HarmonyOS NEXT）
 
-当前版本：1.1.0（versionCode 1000001），面向 Mate60 / HarmonyOS NEXT。
+当前版本：2.2.0（versionCode 2020000），面向 Mate60 / HarmonyOS NEXT。
 
 ## 已实现
 
@@ -8,10 +8,11 @@
 - 通过 HTTPS + 口令访问小逸语音桥；地址和口令在应用设置里修改并持久化。
 - 对当前电脑 `192.168.31.64` 内置自签 CA 与 SPKI 公钥固定指纹，防止局域网中间人冒充。
 - 统一 `/voice/dictate` 发送、`/voice/dictate/reply` 拉取回复，支持 DSH、豆包、Qoder、元宝、桌面 ChatGPT 等桥已识别目标。
+- 实时听写：先调用 `/voice/live/start` 判断电脑前台窗口；AI 窗口仍走原对话流程，WPS 文字/表格、记事本、文本编辑器、搜索栏等普通编辑框进入 `/voice/live/update` 实时同步，不自动回车、不等待回复；`SYNC_TARGET_CHANGED` 时立即停止同步。
 - 拍照、选文件、直接粘贴文字发送。
 - 手动词库新增完整词条；一次性最长匹配；自动学习仅在发送成功后保存；词条作为 `sysGeneralLexicon` 热词参与识别。
 - 环形 PCM 缓冲、资源释放、TTS requestId 对齐、断网同编号重试一次、95 秒总超时。
-- 版本 1.1.0，release 构建不含 sourceMaps。
+- 版本 2.2.0，release 构建不含 sourceMaps。
 - 主界面按安卓版统一：AI语音助手标题、副标题、无独立状态标签、卡片式“你 / AI”、单个主按钮、清除键和“拍照给AI / 选文件发给AI / 词库”三按钮布局。
 
 ## 构建
@@ -34,10 +35,9 @@ node Y:/tools/package/dist/cli.js build --modules entry --product default --buil
 
 ## 当前产物
 
-- 文件：`../dist/xiaoyi-harmony-mate60.hap`
-- 版本：1.1.0
-- 大小：121,212 字节
-- SHA-256：`52E0E142DD4637AACD5E0029D4D166EA625D02CF6BAE6CA7159D90D43204849C`
+- 文件：`dist/xiaoyi-harmony-2.2.0.hap` 与 `../dist/xiaoyi-harmony-2.2.0.hap`
+- 版本：2.2.0
+- SHA-256：`CF781573E1F51D0084F6308D6D9C6B0CAFE93B00034316AFDD8E4B4CBA765C78`
 - release、非 debug、无 sourceMaps
 
 ## 已知边界

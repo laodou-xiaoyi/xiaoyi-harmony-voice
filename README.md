@@ -1,4 +1,4 @@
-# 小逸鸿蒙双模式（AI 语音助手 + USB 音响）
+# AI助手（AI 语音助手 + USB 音响）
 
 **逸穹工作室（Elyrium）**  
 **作者：老豆、小逸**
@@ -9,17 +9,17 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；APK/HAP 应用包继续使用 v2.1.0。
-- 发布文案与素材索引：[docs/promo/publish/README.md](docs/promo/publish/README.md)
+- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.0（尚未发布）。
+- 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
-- 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，重点讲清“AI 的眼睛、耳朵、嘴巴”和 USB 音响的最终用途。
+- 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
 
 同一套应用只保留两个功能：
 
 1. **AI 语音助手**：手机本地语音识别/朗读，通过电脑端“小逸语音桥”把文字送进 WorkBuddy、DSH/DeepSeek、ChatGPT/Codex 桌面端、豆包、Qoder 等 AI 软件，并把回复取回手机朗读。
 2. **USB 音响**：通过 USB 数据线把手机麦克风上传电脑，把电脑声音回传手机扬声器，电脑侧使用 VB-CABLE 暴露给任意语音软件。
 
-除 AI 对话外，手机也能作为**电脑听写输入**使用：把光标放进 Word/WPS、记事本、文本编辑器或表格单元格，语音转出的文字会写入当前光标。普通可编辑框只写入文字，不自动回车，也不读取回复。
+除 AI 对话外，手机也能作为**电脑实时听写输入**使用：把光标放进 WPS 文字/表格、记事本、文本编辑器或浏览器搜索栏，点手机“开始说话”后，手机边说边把识别文字同步到电脑当前光标框；手机改字会同步修改电脑，清除会删掉本次同步的文字。普通编辑框只同步文字，不自动回车，也不读取回复；电脑焦点换到别的输入框时会立即停止同步。AI 对话窗口仍沿用原来的“发送、回复、手机朗读”流程。
 
 页面顶部使用 **“AI 语音助手 / USB 音响”** 两个按钮切换，不保留旧版“手机当音响”滑动开关。
 
@@ -27,18 +27,18 @@
 
 | 组件 | 状态 |
 |---|---|
-| 鸿蒙应用 2.1.0 | 已构建、已装真机，双模式切换与 USB 声卡链路通过 |
-| 安卓应用 2.1.0 | 已构建调试 APK（约 61 MB），并在华为 ELE-AL00 真机完成安装、模型加载、双模式切换、USB 音响及 WorkBuddy/豆包端到端验收 |
+| 鸿蒙应用 2.2.0 | 已构建并安装 Mate 60 Pro 真机；实时听写已实测 WPS 文字、WPS 表格、记事本、Edge 搜索栏、改字同步、清除同步与切窗口停机；AI 对话分流与 USB 音响链路保持正常 |
+| 安卓应用 2.2.0 | 已构建调试 APK（约 64 MB）；本轮本机未连接安卓真机，实时听写代码与 2.1.0 已验证的 AI/USB 链路已合入，待接上安卓真机复测 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
 | 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
-| WorkBuddy AI | 已实测：独立桥经 CodeBuddy CLI + DeepSeek-V4.1-Flash 回答成功 |
+| WorkBuddy AI | 已实测：桌面窗口直发（文字/图片），发送后从本机会话 JSONL 取回回复；默认走 WorkBuddy 桌面端当前模型 |
 | DSH / DeepSeek | 独立桥下经 DeepSeek-V4.1-Flash 回答成功；DSH 插件模式保留为可选 |
 | 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
 | ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
 | Qoder CN / 微信 | 沿用已验证的 UIA 通道与安全规则 |
-| Word / WPS / 记事本 / 文本编辑器 / 表格单元格 | 通用可编辑框写入已实测：文字准确注入，不自动回车，不读取回复 |
+| Word / WPS / 记事本 / 文本编辑器 / 表格单元格 / 搜索栏 | 实时听写已实测：边说边同步、改字删字、清除同步、不自动回车、切窗口立即停机 |
 
-图片发送支持范围：**豆包工作**已实测通过；**DSH 插件模式**支持图片/文件；ChatGPT/Codex 桌面端与独立 WorkBuddy/DeepSeek 通道目前仅支持文字。
+图片/文件发送支持范围：**豆包工作**已实测通过；**DSH 插件模式**支持图片/文件；**WorkBuddy 桌面端**已端到端实测图片和文件发图并取回回复；**ChatGPT / Codex 桌面端**已接通图片/文件粘贴附件与图片回复提取（需等当前回答结束后再拍/再传）；**Qoder/元宝**支持通用图片/文件附件。DeepSeek 独立通道仍为文字。
 
 详细记录见 [AI 客户端实测记录](docs/AI客户端实测记录_2026-12-27.md) 与 [双模式整合验收记录](docs/双模式整合验收记录_2026-12-27.md)。
 
@@ -51,7 +51,7 @@
 - 安卓：`adb reverse tcp:17890 tcp:17890`
 - 鸿蒙：`hdc rport tcp:17890 tcp:17890`
 - 通过 USB 反向端口访问，默认不暴露到局域网；也支持配置自签 HTTPS 供局域网使用。
-- **不依赖 DSH 运行**：DSH 仅作为可选插件通道保留；WorkBuddy/DeepSeek 目标默认走 CodeBuddy CLI。
+- **不依赖 DSH 运行**：DSH 仅作为可选插件通道保留；WorkBuddy 目标直接操作桌面窗口并从本机会话读回复；DeepSeek 独立模式走 CodeBuddy CLI。
 
 ### 2. USB 音频桥（手机当音响）
 
@@ -68,7 +68,7 @@
 
 1. 安装 Node.js 18+、Python 3.10+。
 2. Windows 没有 VB-CABLE 时，双击 `pc_bridge/install_virtual_microphone.cmd` 安装官方驱动。
-3. 如需 WorkBuddy 通道，安装并登录 `@tencent-ai/codebuddy-code`（CodeBuddy CLI）。
+3. WorkBuddy 通道直接使用登录好的 WorkBuddy AI 桌面端；只有 DeepSeek 独立模式需要安装并登录 `@tencent-ai/codebuddy-code`（CodeBuddy CLI）。
 4. 用 USB 连接**一台**手机并开启 HDC 或 ADB 调试。
 5. 双击 `pc_bridge/start_all.cmd`。
    - 自动生成 `voice_bridge/bridge.config.local.json`（随机口令）；
@@ -86,7 +86,7 @@
 3. 打开手机“小逸鸿蒙”；首次可在底部“桥设置”填写地址与口令（默认 USB 模式为 `http://127.0.0.1:17890`）。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：`dist/xiaoyi-harmony-2.1.0.hap`
+安装包：`dist/xiaoyi-harmony-2.2.0.hap`
 
 ### 安卓版
 
@@ -101,7 +101,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
    `/sdcard/Android/data/cn.xiaoyi.voice/files/models/`
 4. 顶部两个按钮分别为“AI 语音助手 / USB 音响”。
 
-安装包：`dist/xiaoyi-android-2.1.0-debug.apk`
+安装包：`dist/xiaoyi-android-2.2.0-debug.apk`
 
 完整步骤见 [安装与打包说明](docs/安装与打包说明.md) 和 [功能使用说明书](docs/手机当音响_功能使用说明书.md)。
 
