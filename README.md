@@ -79,6 +79,8 @@
 
 停止全部服务：双击 `pc_bridge/stop_all.cmd`。
 
+需要开机登录后自动恢复时，运行 `pc_bridge\install_voice_bridge_autostart.ps1` 注册当前用户登录任务。任务延迟 15 秒执行：始终启动独立语音桥和端口守护；手机已连接时同时启动 USB 音响桥。日志在 `pc_bridge/logs/autostart.log`。
+
 ### 鸿蒙版
 
 1. 打开 HDC/USB 调试。
