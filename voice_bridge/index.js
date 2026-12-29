@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url"
 import os from "node:os"
 import { ClassicLevel } from "classic-level"
 import { createDictationService, createWinInjector } from "./dictation.js"
-import { createRegistry, matchWindow, phoneSubmitReason, classifyWindow } from "./registry.js"
+import { createRegistry, matchWindow, resolveWindowProfile, phoneSubmitReason, classifyWindow } from "./registry.js"
 import { createUiaClient } from "./uia_client.js"
 import { watchUiaReply, doubaoFocusedSnapshotOk } from "./reply_engine.js"
 import { findNewDoubaoComposerImages, findNewDoubaoComposerFile } from "./doubao_reply_extract.js"
@@ -157,6 +157,17 @@ export function isLiveDictationEligible(profile) {
   return !profile
 }
 
+// 手机主按钮默认始终走 AI 对话；只有用户明确点“实时听写”时才允许进入普通输入框同步。
+// 同时保留 profile 判断，防止已识别的 AI/聊天窗口被误写进输入框。
+export function shouldStartLiveDictation(payload, profile) {
+  return !!(payload && payload.explicitLive === true) && isLiveDictationEligible(profile)
+}
+
+// AI 主按钮只允许发送到已确认支持对话的 AI 窗口。普通文档必须明确走实时听写。
+export function isConfirmedAiTarget(profile) {
+  return !!(profile && profile.send === true && profile.reply)
+}
+
 export function isLiveTextTooLong(text) {
   return String(text ?? "").length > MAX_LIVE_TEXT_CHARS
 }
@@ -233,7 +244,7 @@ export function apply(ctx, config) {
   async function foregroundTarget() {
     let kind = ""
     try { kind = await winInjector.foregroundKind() } catch {}
-    const profile = kind ? reg().byId.get(kind) : null
+    let profile = kind ? reg().byId.get(kind) : null
     let hwnd = 0
     let exe = ""
     let title = ""
@@ -246,6 +257,9 @@ export function apply(ctx, config) {
         exe = String(fg.exe ?? "")
         title = String(fg.title ?? "")
         className = String(fg.class ?? "")
+        if (!profile) {
+          profile = resolveWindowProfile(reg(), "", { exe, title, className })
+        }
       }
     } catch {}
     return { profile, kind, hwnd, exe, title, className }
@@ -1102,14 +1116,20 @@ export function apply(ctx, config) {
             return
           }
           const t = await foregroundTarget()
-          // AI 对话窗口继续走原来的“手机发送 / 电脑回复”流程。
-          // 只有普通可编辑框（WPS、表格、记事本、搜索栏等）启用实时听写同步。
-          if (!isLiveDictationEligible(t.profile)) {
+          // 主按钮默认不进入听写；必须由手机端明确点击“实时听写”。
+          // AI 对话窗口和检测结果不明确时都保持原对话流程，绝不静默写入普通输入框。
+          if (!shouldStartLiveDictation(payload, t.profile)) {
             if (liveDictation) {
               try { await winInjector.syncEnd() } catch {}
               liveDictation = null
             }
-            sendJson(res, 200, { ok: true, live: false, target: t.profile.id, targetName: t.profile.name, targetVerified: t.profile.verified })
+            const stopped = { ok: true, live: false, reason: t.profile ? "ai_target" : "explicit_required" }
+            if (t.profile) {
+              stopped.target = t.profile.id
+              stopped.targetName = t.profile.name
+              stopped.targetVerified = t.profile.verified
+            }
+            sendJson(res, 200, stopped)
             return
           }
           if (liveDictation) {
@@ -1287,6 +1307,15 @@ export function apply(ctx, config) {
           if (payload && payload.autoSubmit === true) {
             const t = await foregroundTarget()
             targetProfile = t.profile
+            if (payload.requireAiTarget === true && !isConfirmedAiTarget(targetProfile)) {
+              sendJson(res, 422, {
+                ok: false,
+                state: "error",
+                code: "AI_TARGET_NOT_FOUND",
+                error: "没检测到可用的 AI 对话窗口。请先把电脑切到 ChatGPT、DeepSeek、豆包或 WorkBuddy 的聊天输入框；普通文档请改用手机上的“实时听写”按钮。",
+              })
+              return
+            }
             const useCliBackend = !!(targetProfile && (targetProfile.channel === "codebuddy-cli" || (standalone && targetProfile.id === "dsh")))
             if (useCliBackend) {
               const text = typeof payload.text === "string" ? payload.text.trim() : ""

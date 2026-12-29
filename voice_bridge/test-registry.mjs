@@ -1,7 +1,7 @@
 // 注册表匹配单元测试：识别规则全在 profiles.json 里，这里验证行为。
 // Run: node test-registry.mjs
 import assert from "node:assert/strict"
-import { loadRegistry, matchWindow, phoneSubmitReason, classifyWindow } from "./registry.js"
+import { loadRegistry, matchWindow, resolveWindowProfile, phoneSubmitReason, classifyWindow } from "./registry.js"
 
 const registry = loadRegistry({ log: () => {} })
 
@@ -21,6 +21,8 @@ assert.equal(matchWindow(registry, { exe: "notepad.exe", title: "无标题 - 记
 // 微信 titleAny 靠 exe+窗口类约束
 assert.equal(matchWindow(registry, { exe: "Other.exe", title: "随便", className: "Qt51514QWindowIcon" }), null)
 assert.equal(matchWindow(registry, { exe: "Weixin.exe", title: "随便", className: "OtherClass" }), null)
+assert.equal(resolveWindowProfile(registry, "", { exe: "ChatGPT.exe", title: "ChatGPT", className: "Chrome_WidgetWin_1" }).id, "chatgpt-desktop")
+assert.equal(resolveWindowProfile(registry, "doubao", { exe: "ChatGPT.exe", title: "ChatGPT", className: "Chrome_WidgetWin_1" }).id, "doubao", "已有的直接识别结果优先")
 
 // 老 APK 兼容映射
 const dsh = registry.byId.get("dsh")

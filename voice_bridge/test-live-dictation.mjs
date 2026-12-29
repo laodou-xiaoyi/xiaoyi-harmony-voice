@@ -3,6 +3,8 @@ import {
   apply,
   MAX_LIVE_TEXT_CHARS,
   isLiveDictationEligible,
+  shouldStartLiveDictation,
+  isConfirmedAiTarget,
   isLiveTextTooLong,
   buildDshAttachmentPrompt,
 } from "./index.js"
@@ -13,6 +15,12 @@ assert.equal(isLiveDictationEligible(null), true, "普通编辑框应进入实�
 assert.equal(isLiveDictationEligible({ id: "wechat", send: false }), false, "微信等已识别聊天窗口不能误入实时听写")
 assert.equal(isLiveDictationEligible({ id: "web-kimi", send: false }), false, "网页 AI 窗口不能误入实时听写")
 assert.equal(isLiveDictationEligible({ id: "dsh", send: true }), false)
+assert.equal(shouldStartLiveDictation({}, null), false, "主按钮不能因检测失败自动进入听写")
+assert.equal(shouldStartLiveDictation({ explicitLive: true }, null), true, "用户明确选择听写且目标是普通输入框时才进入")
+assert.equal(shouldStartLiveDictation({ explicitLive: true }, { id: "chatgpt-desktop", send: true }), false, "明确听写也不能误写 AI 对话窗口")
+assert.equal(isConfirmedAiTarget(null), false, "普通窗口不能走 AI 主按钮")
+assert.equal(isConfirmedAiTarget({ id: "wechat", send: false, reply: null }), false, "只写不回复的窗口不能走 AI 主按钮")
+assert.equal(isConfirmedAiTarget({ id: "chatgpt-desktop", send: true, reply: { strategy: "chatgpt-desktop" } }), true, "已确认的 AI 对话窗口可以接收主按钮文本")
 assert.equal(isLiveTextTooLong("a".repeat(1000)), false)
 assert.equal(isLiveTextTooLong("a".repeat(1001)), true)
 assert.equal(isLiveTextTooLong("a".repeat(4000)), true)

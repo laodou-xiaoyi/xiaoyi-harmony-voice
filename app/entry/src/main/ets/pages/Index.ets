@@ -149,6 +149,13 @@ struct Index {
     }
   }
 
+  onBackPress(): boolean {
+    if (this.showSettings) { this.showSettings = false; return true; }
+    if (this.showVocab) { this.showVocab = false; return true; }
+    if (this.liveSync) { this.leaveLiveDictation(); return true; }
+    return false;
+  }
+
   private async openUsbAudioMode(): Promise<void> {
     if (this.aiSuspended) return;
     this.aiSuspended = true;
@@ -568,7 +575,7 @@ struct Index {
     } catch (e) { return false; }
   }
 
-  private async onTalkClick(): Promise<void> {
+  private async onTalkClick(explicitLive: boolean = false): Promise<void> {
     if (!this.asrEngine) { this.status = '识别引擎还没准备好'; return; }
     if (this.showSettings || this.showVocab) return;
     // 用户手动操作优先：打断连续模式
@@ -587,17 +594,53 @@ struct Index {
     }
     let ok = await this.ensureMicPermission();
     if (!ok) { this.status = '需要麦克风权限'; return; }
-    // 每次开始一段新话语都重新确认电脑当前窗口；上一段实时同步先正常收尾。
-    if (this.liveSync) await this.endLiveSession(true);
+    // 实时听写里改完字后继续：不结束同步会话、不清空已改好的文字，
+    // 直接把当前文本作为前缀，新识别内容继续接在后面。
+    if (this.liveSync) {
+      this.finalizedText = this.transcript;
+      this.lastResult = this.transcript;
+      this.lastShownText = this.transcript;
+      this.sessionId = 'xy' + Date.now();
+      this.listening = true;
+      this.phase = 'listening';
+      this.status = '继续听写中 · 会从改好的文字后面接着写…';
+      try {
+        let startExtra: Record<string, Object> = { 'maxAudioDuration': 120000 };
+        this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
+        this.pcmHead = 0; this.pcmCount = 0;
+        this.startMicFeed();
+      } catch (e) {
+        let err = e as BusinessError;
+        this.listening = false;
+        this.stopCapture();
+        this.phase = 'editing';
+        this.status = '继续听写启动失败:' + err.code + '，改好的文字仍在电脑里';
+      }
+      return;
+    }
     if (this.pageDisposed || this.aiSuspended) return;
     this.transcript = ''; this.reply = ''; this.lastResult = ''; this.finalizedText = ''; this.sentTranscriptBaseline = '';
-    this.phase = 'probing';
-    this.status = '正在确认电脑光标框…';
-    let mode = await this.startLiveSession();
-    if (mode === 'error') { this.phase = 'ready'; return; }
-    if (this.pageDisposed || this.aiSuspended) {
-      if (mode === 'live') this.endLiveSession(true);
-      return;
+    let mode = 'chat';
+    if (explicitLive) {
+      this.phase = 'probing';
+      this.status = '正在确认电脑输入框…';
+      mode = await this.startLiveSession();
+      if (mode === 'error') { this.phase = 'ready'; return; }
+      if (mode !== 'live') {
+        this.liveSync = false;
+        this.liveSessionId = '';
+        this.phase = 'ready';
+        return;
+      }
+      if (this.pageDisposed || this.aiSuspended) {
+        await this.endLiveSession(true);
+        return;
+      }
+    } else {
+      this.liveSync = false;
+      this.liveSessionId = '';
+      this.phase = 'ready';
+      this.status = '正在准备听…';
     }
     this.sessionId = 'xy' + Date.now();
     this.listening = true;
@@ -613,6 +656,11 @@ struct Index {
       if (mode === 'live') this.handleLiveAborted('开始识别失败，已停止同步:' + err.code);
       else { this.listening = false; this.phase = 'ready'; this.status = '开始识别失败:' + err.code; }
     }
+  }
+
+  private startExplicitLiveDictation(): void {
+    if (this.phase !== 'ready' || this.liveSync || this.continuousMode) return;
+    this.onTalkClick(true);
   }
 
   private editSpeechText(): void {
@@ -631,7 +679,7 @@ struct Index {
       this.transcript = liveText;
       this.lastShownText = liveText;
       this.phase = 'editing';
-      this.status = '已停下 · 改字会实时同步到电脑';
+      this.status = '已暂停听写 · 点文字改错，改完点“改好了，继续听写”';
       this.scheduleLiveSync(true);
       return;
     }
@@ -689,9 +737,8 @@ struct Index {
   }
 
   private showClearButton(): boolean {
-    if (this.liveSync) {
-      return this.phase === 'listening' || (this.transcript.length > 0 && (this.phase === 'editing' || this.phase === 'ready'));
-    }
+    // 实时听写会跨多段累积，清除键容易误删整篇；听写中只允许逐字修改。
+    if (this.liveSync) return false;
     return this.phase === 'listening' || this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript());
   }
 
@@ -705,7 +752,7 @@ struct Index {
     if (this.liveSync) {
       if (this.phase === 'listening') return '停止听写';
       if (this.phase === 'recognizing') return '正在完成听写…';
-      return '继续听写';
+      return '改好了，继续听写';
     }
     if (this.phase === 'listening') return '说完，发送';
     if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) return '发送';
@@ -721,15 +768,15 @@ struct Index {
       return;
     }
     if (this.liveSync) {
-      if (this.phase === 'listening' || this.phase === 'editing' || this.phase === 'ready') this.onTalkClick();
+      if (this.phase === 'listening' || this.phase === 'editing' || this.phase === 'ready') this.onTalkClick(true);
       return;
     }
-    if (this.phase === 'listening') { this.onTalkClick(); return; }
+    if (this.phase === 'listening') { this.onTalkClick(false); return; }
     if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) {
       this.sendEditedTranscript();
       return;
     }
-    if (this.phase === 'ready') this.onTalkClick();
+    if (this.phase === 'ready') this.onTalkClick(false);
   }
 
   private transcriptDisplay(): string {
@@ -967,7 +1014,7 @@ struct Index {
       let opts: http.HttpRequestOptions = this.withTls(this.bridge, {
         method: http.RequestMethod.POST,
         header: headers,
-        extraData: '{}',
+        extraData: JSON.stringify({ explicitLive: true }),
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 4000,
         readTimeout: 8000
@@ -991,7 +1038,9 @@ struct Index {
       if (obj.live !== true) {
         this.liveSync = false;
         this.liveSessionId = '';
-        return 'chat';
+        let targetLabel = obj.targetName ? obj.targetName : '电脑当前窗口';
+        this.status = '没有进入听写：检测到的是' + targetLabel + '。请先点进 WPS、记事本或表格，再点“实时听写”。';
+        return 'error';
       }
       this.liveSync = true;
       this.liveSessionId = obj.sessionId || '';
@@ -1163,6 +1212,25 @@ struct Index {
     }
   }
 
+  private leaveLiveDictation(): void {
+    let cancelled = this.sessionId;
+    this.listening = false;
+    this.stopCapture();
+    this.sessionId = '';
+    if (this.asrEngine && cancelled) {
+      try { this.asrEngine.cancel(cancelled); } catch (e) {}
+    }
+    this.endLiveSession(true);
+    this.transcript = '';
+    this.reply = '';
+    this.lastResult = '';
+    this.finalizedText = '';
+    this.sentTranscriptBaseline = '';
+    this.lastShownText = '';
+    this.phase = 'ready';
+    this.status = '已返回 AI 语音助手 · 点一下开始说话';
+  }
+
   private withTls(url: string, opts: http.HttpRequestOptions): http.HttpRequestOptions {
     if (url.indexOf('https://192.168.31.64:') === 0) {
       opts.caData = DEFAULT_BRIDGE_CA_PEM;
@@ -1313,7 +1381,7 @@ struct Index {
     let client = http.createHttp();
     try {
       let headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Xiaoyi-Token': this.token };
-      let body: Record<string, Object> = { 'text': text, 'requestId': requestId, 'autoSubmit': true };
+      let body: Record<string, Object> = { 'text': text, 'requestId': requestId, 'autoSubmit': true, 'requireAiTarget': true };
       let opts: http.HttpRequestOptions = this.withTls(this.bridge, {
         method: http.RequestMethod.POST,
         header: headers,
@@ -1754,6 +1822,10 @@ struct Index {
   @Builder
   VocabPanel() {
     Column({ space: 10 }) {
+      Row() {
+        Button('← 返回 AI 助手').fontSize(15).height(42).width(150).backgroundColor('#164038').fontColor('#C3EFE4')
+          .onClick(() => { this.showVocab = false; })
+      }.width('90%').justifyContent(FlexAlign.Start)
       Text('纠错词库（' + this.vocabRows.length + ' 条）').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
       Text('识别错了 → 点文字改对 → 发送后自动记住；以后说同样的话直接出对的。只存本机。')
         .fontSize(13).fontColor('#7E9C96').width('90%')
@@ -1804,6 +1876,13 @@ struct Index {
       Text(this.message).fontSize(32).fontColor('#68ECC4').fontWeight(FontWeight.Bold).margin({ top: 0, bottom: 2 })
       Text('AI的眼睛、耳朵、嘴巴都在这儿').fontSize(13).fontColor('#829B94').margin({ bottom: 12 })
 
+      if (this.liveSync) {
+        Row() {
+          Button('← 返回 AI 助手').fontSize(15).height(42).width(150).backgroundColor('#164038').fontColor('#C3EFE4')
+            .onClick(() => { this.leaveLiveDictation(); })
+        }.width('100%').justifyContent(FlexAlign.Start).margin({ bottom: 10 })
+      }
+
       if (this.showSettings) {
         this.SettingsPanel()
       } else if (this.showVocab) {
@@ -1811,6 +1890,11 @@ struct Index {
       } else {
         Text(this.status).fontSize(15).fontColor(this.statusColor()).textAlign(TextAlign.Center).maxLines(3)
           .width('100%').margin({ top: 12, bottom: 8 })
+
+        if (this.liveSync) {
+          Text('点文字可以暂停改错；改完点“改好了，继续听写”，会从修改后的内容后面接着写。')
+            .fontSize(13).fontColor('#7E9C96').textAlign(TextAlign.Center).width('100%').margin({ bottom: 8 })
+        }
 
         Scroll(this.chatScroller) {
           Column({ space: 10 }) {
@@ -1864,14 +1948,16 @@ struct Index {
           Row({ space: 10 }) {
             Button('拍照给AI').fontSize(15).height(56).layoutWeight(1).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
               .enabled(this.ready).onClick(() => { this.takePhoto('back'); })
-            Button('选文件发给AI').fontSize(15).height(56).layoutWeight(1.15).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
+            Button('选文件发给AI').fontSize(14).height(56).layoutWeight(1.05).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#68ECC4')
               .enabled(this.ready).onClick(() => { this.pickFileAndSend(); })
-            Button('词库').fontSize(15).height(56).layoutWeight(0.65).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
+            Button('实时听写').fontSize(14).height(56).layoutWeight(0.85).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#F4B36A')
+              .enabled(this.ready).onClick(() => { this.startExplicitLiveDictation(); })
+            Button('词库').fontSize(15).height(56).layoutWeight(0.60).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#68ECC4')
               .onClick(() => { this.stopContinuousMode('打开词库'); this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.0\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.2\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.stopContinuousMode('打开设置'); this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }

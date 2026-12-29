@@ -155,6 +155,13 @@ export function matchWindow(registry, win) {
   return null
 }
 
+// 先使用快速线程返回的 profile id；若该线程偶发返回空值，再用同一份前台窗口信息
+// 走完整注册表匹配，避免 AI 窗口被短暂误判成普通输入框。
+export function resolveWindowProfile(registry, kind, win) {
+  const direct = kind && registry && registry.byId ? registry.byId.get(kind) : null
+  return direct || matchWindow(registry, win)
+}
+
 // 装手机还是老 APK：它只认三个旧的 submitReason。
 // 新接入的 AI 复用通用值，手机端显示中性 "AI：" 并轮询 /voice/reply；新 APK 用 target/targetName。
 export function phoneSubmitReason(profile) {
