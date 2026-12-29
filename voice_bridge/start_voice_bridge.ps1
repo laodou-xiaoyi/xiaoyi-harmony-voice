@@ -10,9 +10,12 @@ if (-not (Test-Path -LiteralPath $configPath)) {
   $rng.GetBytes($bytes)
   $rng.Dispose()
   $token = -join ($bytes | ForEach-Object { $_.ToString("x2") })
-  $port = if ($env:XIAOYI_VOICE_PORT -match "^\d+$") { [int]$env:XIAOYI_VOICE_PORT } else { 17890 }
+  $port = if ($env:XIAOYI_VOICE_PORT -match "^\d+$") { [int]$env:XIAOYI_VOICE_PORT } else { 17891 }
+  $tlsCertPath = Join-Path $root "tls\bridge-cert.pem"
+  $tlsKeyPath = Join-Path $root "tls\bridge-key.pem"
+  $useTls = (Test-Path -LiteralPath $tlsCertPath) -and (Test-Path -LiteralPath $tlsKeyPath)
   $cfg = [ordered]@{
-    host = "127.0.0.1"
+    host = if ($useTls) { "0.0.0.0" } else { "127.0.0.1" }
     port = $port
     token = $token
     debug = $false
@@ -20,8 +23,8 @@ if (-not (Test-Path -LiteralPath $configPath)) {
     codebuddyModel = "deepseek-v4.1-flash"
     codebuddyEffort = "minimal"
     codebuddyCwd = (Split-Path -Parent $root)
-    tlsCert = ""
-    tlsKey = ""
+    tlsCert = if ($useTls) { $tlsCertPath.Replace("\", "/") } else { "" }
+    tlsKey = if ($useTls) { $tlsKeyPath.Replace("\", "/") } else { "" }
   }
   [System.IO.File]::WriteAllText($configPath, ($cfg | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
   Write-Output "Created local voice bridge config with a random token."

@@ -217,12 +217,14 @@ struct Index {
       let p = this.pref();
       let u = p.getSync('bridgeUrl', DEFAULT_BRIDGE) as string;
       let t = p.getSync('bridgeToken', '') as string;
-      // 旧版默认 HTTP 地址统一迁移到新的 HTTPS 入口；口令仍需在设置里更新。
-      if (u === 'http://192.168.31.64:17890') {
-        u = DEFAULT_BRIDGE;
-        t = '';
-        p.putSync('bridgeUrl', u);
-        p.putSync('bridgeToken', '');
+      // AI 语音助手默认走 Wi-Fi 局域网 HTTPS；旧 USB 回环地址仅迁移一次，之后用户仍可手动改回。
+      let wifiMigrated = p.getSync('wifiBridgeMigrated', false) as boolean;
+      if (!wifiMigrated) {
+        if (u === 'http://127.0.0.1:17891' || u === 'http://127.0.0.1:17890' || u === 'http://192.168.31.64:17890') {
+          u = DEFAULT_BRIDGE;
+          p.putSync('bridgeUrl', u);
+        }
+        p.putSync('wifiBridgeMigrated', true);
         p.flush().then(() => {}).catch((e: BusinessError) => {});
       }
       if (u && (u.indexOf('https://') === 0 || u.indexOf('http://127.0.0.1') === 0 || u.indexOf('http://localhost') === 0)) {
@@ -1957,7 +1959,7 @@ struct Index {
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.2\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.3\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.stopContinuousMode('打开设置'); this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }

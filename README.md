@@ -9,7 +9,7 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.2（尚未发布）。
+- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.3（尚未发布）。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
@@ -27,7 +27,7 @@
 
 | 组件 | 状态 |
 |---|---|
-| 鸿蒙应用 2.2.2 | 已构建并安装 Mate 60 Pro 真机；主按钮固定 AI 对话，实时听写改为明确入口；听写中可暂停改字并在修改后继续追加，已取消整段清除；听写页和词库页都有返回按钮；AI 窗口识别新增二次匹配兜底 |
+| 鸿蒙应用 2.2.3 | 已构建并安装 Mate 60 Pro 真机；AI 语音助手默认走 Wi‑Fi 局域网 HTTPS `192.168.31.64:17891`，拔掉 USB 数据线仍可用；USB 音响继续单独走 USB；另有听写暂停改字继续追加、返回按钮和 AI 精确识别兜底 |
 | 安卓应用 2.2.0 | 已构建调试 APK（约 64 MB）；本轮本机未连接安卓真机，实时听写代码与 2.1.0 已验证的 AI/USB 链路已合入，待接上安卓真机复测 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
 | 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
@@ -47,10 +47,9 @@
 ### 1. 小逸语音桥（AI 对话）
 
 - 目录：`voice_bridge/`
-- 独立启动：`node standalone.mjs`，默认监听 `127.0.0.1:17890`
-- 安卓：`adb reverse tcp:17890 tcp:17890`
-- 鸿蒙：`hdc rport tcp:17890 tcp:17890`
-- 通过 USB 反向端口访问，默认不暴露到局域网；也支持配置自签 HTTPS 供局域网使用。
+- 独立启动：`node standalone.mjs`；本机正式配置监听 Wi‑Fi 局域网 HTTPS `https://0.0.0.0:17891`，手机填写 `https://192.168.31.64:17891`。
+- 鸿蒙手机端内置本机自签 CA 与 SPKI 固定指纹；同一 Wi‑Fi 下直接连接，AI 语音助手不需要常插 USB 数据线。
+- USB 反向端口 `17891` 仍保留为兼容/回退通道；`18080/18081` 专供 USB 音响。
 - **不依赖 DSH 运行**：DSH 仅作为可选插件通道保留；WorkBuddy 目标直接操作桌面窗口并从本机会话读回复；DeepSeek 独立模式走 CodeBuddy CLI。
 
 ### 2. USB 音频桥（手机当音响）
@@ -69,7 +68,7 @@
 1. 安装 Node.js 18+、Python 3.10+。
 2. Windows 没有 VB-CABLE 时，双击 `pc_bridge/install_virtual_microphone.cmd` 安装官方驱动。
 3. WorkBuddy 通道直接使用登录好的 WorkBuddy AI 桌面端；只有 DeepSeek 独立模式需要安装并登录 `@tencent-ai/codebuddy-code`（CodeBuddy CLI）。
-4. 用 USB 连接**一台**手机并开启 HDC 或 ADB 调试。
+4. 只用 Wi‑Fi AI 语音时，确保手机和电脑处于同一局域网；要使用 USB 音响或首次安装应用时，再用 USB 连接一台手机并开启 HDC/ADB 调试。
 5. 双击 `pc_bridge/start_all.cmd`。
    - 自动生成 `voice_bridge/bridge.config.local.json`（随机口令）；
    - 启动独立语音桥；
@@ -85,10 +84,10 @@
 
 1. 打开 HDC/USB 调试。
 2. 双击 `pc_bridge/install_harmony_app.cmd`。
-3. 打开手机“小逸鸿蒙”；首次可在底部“桥设置”填写地址与口令（默认 USB 模式为 `http://127.0.0.1:17890`）。
+3. 打开手机“小逸鸿蒙”；默认 Wi‑Fi 地址为 `https://192.168.31.64:17891`，首次安装需在“桥设置”确认口令与电脑一致。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：`dist/xiaoyi-harmony-2.2.2.hap`
+安装包：`dist/xiaoyi-harmony-2.2.3.hap`
 
 ### 安卓版
 
@@ -132,7 +131,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
 
 - 语音桥所有 `/voice/*` 接口（除 `/voice/health`）要求 `X-Xiaoyi-Token`。
 - 语音桥不记录听写文本、聊天正文、音频或 token；日志只记录 requestId、状态与耗时。
-- 独立模式默认只监听 `127.0.0.1`，通过 USB 反向端口访问，不暴露到 WiFi。
+- 本机 AI 语音桥通过 Wi‑Fi HTTPS 暴露给局域网，但所有 `/voice/*` 接口都校验令牌，手机还固定校验自签证书 CA 与 SPKI 公钥指纹。
 - `bridge.config.local.json`、`profiles.local.json`、私钥、token、模型和第三方安装包不进入 Git 仓库。
 - 仓库不包含 VB-CABLE 安装包；安装脚本只从 VB-Audio 官方页面下载并校验 SHA-256 与 Authenticode 签名。
 
