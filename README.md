@@ -9,7 +9,7 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.4（尚未发布）。
+- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.5（尚未发布）。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
@@ -27,7 +27,7 @@
 
 | 组件 | 状态 |
 |---|---|
-| 鸿蒙应用 2.2.4 | Wi‑Fi HTTPS AI 主链与 USB 音响链路分离；完成分形收敛：删除已废弃连续对话、CodeBuddy 后台旁路、9 个不可用目标、旧工具与旧诊断接口；新增统一硬闸、指标和 `verify.ps1` 巡检 |
+| 鸿蒙应用 2.2.5 | 在 2.2.4 分形收敛基线上修复长语音：60 秒安全上限、50 秒自动换段并保留全文；ChatGPT/Codex 注入前做双次忙碌/界面预检，忙时返回 `TARGET_BUSY`，不再盲写 |
 | 安卓应用 2.2.0 | 已构建调试 APK（约 64 MB）；本轮本机未连接安卓真机，实时听写代码与 2.1.0 已验证的 AI/USB 链路已合入，待接上安卓真机复测 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
 | 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
@@ -50,7 +50,7 @@
 - 独立启动：`node standalone.mjs`；本机正式配置监听 Wi‑Fi 局域网 HTTPS `https://0.0.0.0:17891`，手机填写 `https://192.168.31.64:17891`。
 - 鸿蒙手机端内置本机自签 CA 与 SPKI 固定指纹；同一 Wi‑Fi 下直接连接，AI 语音助手不需要常插 USB 数据线。
 - USB 反向端口 `17891` 仍保留为兼容/回退通道；`18080/18081` 专供 USB 音响。
-- **DSH 桌面可见**：配置 `dshPluginUrl` 与 `dshPluginToken` 后，独立桥识别到前台 DeepSeek Harness 会把文字转给本机 DSH 桌面插件并取回回复；DSH 未运行或配置缺失时明确报错，不再偷偷改走后台 CodeBuddy CLI。其他 AI 仍由独立桥直接驱动。
+- **DSH 桌面可见**：配置 `dshPluginUrl` 与 `dshPluginToken` 后，独立桥识别到前台 DeepSeek Harness 会把文字转给本机 DSH 桌面插件并取回回复；DSH 未运行或配置缺失时明确报错。ChatGPT/Codex 发送前会连续检查两次忙碌状态与界面可读性，忙时返回明确错误。
 
 ### 2. USB 音频桥（手机当音响）
 
@@ -88,7 +88,7 @@
 3. 打开手机“小逸鸿蒙”；默认 Wi‑Fi 地址为 `https://192.168.31.64:17891`，首次安装需在“桥设置”确认口令与电脑一致。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：`dist/xiaoyi-harmony-2.2.4.hap`
+安装包：`dist/xiaoyi-harmony-2.2.5.hap`
 
 ### 安卓版
 

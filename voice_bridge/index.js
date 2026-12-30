@@ -26,7 +26,7 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.0"
+const BRIDGE_VERSION = "0.5.1"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -1337,18 +1337,28 @@ export function apply(ctx, config) {
               return
             }
             if (targetProfile && targetProfile.reply && targetProfile.reply.strategy === "chatgpt-desktop" && t.hwnd > 0) {
-              try {
-                const pre = await uia.snapshot({ hwnd: t.hwnd })
-                if (pre && pre.ok === true && isChatGptDesktopGenerating(pre)) {
+              const checkIdle = async () => {
+                let snap = null
+                try { snap = await uia.snapshot({ hwnd: t.hwnd }) } catch {}
+                if (!snap || snap.ok !== true) {
+                  sendJson(res, 503, { ok: false, state: "error", code: "TARGET_UI_UNAVAILABLE", error: "读不到 ChatGPT / Codex 界面，未写入。请确认窗口没有最小化后重试。" })
+                  return false
+                }
+                if (isChatGptDesktopGenerating(snap)) {
                   sendJson(res, 409, {
                     ok: false,
                     state: "error",
                     code: "TARGET_BUSY",
                     error: "ChatGPT / Codex 正在回答或执行任务，请等它结束后再说，或切到 WorkBuddy / DeepSeek / 豆包。",
                   })
-                  return
+                  return false
                 }
-              } catch {}
+                return true
+              }
+              if (!(await checkIdle())) return
+              // Codex 从“空闲”切到“正在思考”可能发生在两次 UIA 读取之间；发送前再确认一次。
+              await replySleep(120)
+              if (!(await checkIdle())) return
             }
             if (targetProfile && targetProfile.reply && (targetProfile.reply.strategy === "qoder" || targetProfile.reply.strategy === "baseline-diff") && t.hwnd > 0) {
               try { baseline = await uia.snapshot({ hwnd: t.hwnd }) } catch (err) { baseline = null }
@@ -1365,6 +1375,20 @@ export function apply(ctx, config) {
           let outcome
           try { outcome = await dictation.dictation(payload) } catch (error) { cancelDshExpectation(armedDsh); throw error }
           const body = outcome.body || {}
+          if (outcome.status >= 400 && targetProfile && targetProfile.reply && targetProfile.reply.strategy === "chatgpt-desktop" && body.code === "INJECT_FAILED") {
+            try {
+              const post = await uia.snapshot({ hwnd: t.hwnd })
+              if (post && post.ok === true && isChatGptDesktopGenerating(post)) {
+                sendJson(res, 409, {
+                  ok: false,
+                  state: "error",
+                  code: "TARGET_BUSY",
+                  error: "ChatGPT / Codex 正好进入回答或执行状态，未写入。请等它结束后再发送。",
+                })
+                return
+              }
+            } catch {}
+          }
           const success = outcome.status >= 200 && outcome.status < 300 && body.ok === true && body.submitted === true
           if (success) requestMetrics.modelCalls++
           // 注入器返回的 submitReason 现在是 profile id（或 not_chat_window / focus_changed 等）。

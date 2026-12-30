@@ -16,6 +16,8 @@ import {
 const PREFS_NAME: string = 'xiaoyi_config';
 const REPLY_TIMEOUT_MS: number = 430000;
 const PCM_RING_BYTES: number = 4 * 1024 * 1024;
+const ASR_MAX_AUDIO_MS: number = 60000;
+const ASR_ROTATE_AT_MS: number = 50000;
 
 interface ReplyData {
   state?: string;
@@ -97,6 +99,8 @@ struct Index {
   private pcmCount: number = 0;
   private feedTimer: number = -1;
   private asrRefreshTimer: number = -1;
+  private asrRotateTimer: number = -1;
+  private asrRotating: boolean = false;
   private pageDisposed: boolean = false;
   private aiSuspended: boolean = false;
   private chatScroller: Scroller = new Scroller();
@@ -137,6 +141,7 @@ struct Index {
     if (this.aiSuspended) return;
     this.aiSuspended = true;
     await this.endLiveSession(true);
+    this.clearAsrRotateTimer();
     this.listening = false;
     if (this.asrRefreshTimer >= 0) {
       clearTimeout(this.asrRefreshTimer);
@@ -166,6 +171,7 @@ struct Index {
   aboutToDisappear(): void {
     this.pageDisposed = true;
     this.endLiveSession(true);
+    this.clearAsrRotateTimer();
     this.listening = false;
     if (this.asrRefreshTimer >= 0) { clearTimeout(this.asrRefreshTimer); this.asrRefreshTimer = -1; }
     this.stopCapture();
@@ -439,12 +445,22 @@ struct Index {
       },
       onComplete: (sessionId: string, eventMessage: string) => {
         if ((this.pageDisposed || this.aiSuspended) || sessionId !== this.sessionId) return;
+        let rotating = this.asrRotating;
+        this.clearAsrRotateTimer();
         this.listening = false;
         this.stopCapture();
         if (this.liveSync) {
           let liveText = (this.transcript || this.lastResult).trim();
           this.transcript = liveText;
+          this.finalizedText = liveText;
+          this.lastResult = liveText;
           this.lastShownText = liveText;
+          if (rotating) {
+            // 单段达到 50 秒后无缝换新识别会话，保留全文并继续听。
+            this.scheduleLiveSync(false);
+            this.startRecognitionSegment(true);
+            return;
+          }
           if (liveText) {
             this.phase = 'editing';
             this.status = '正在完成听写并同步到电脑…';
@@ -469,10 +485,28 @@ struct Index {
       },
       onError: (sessionId: string, errorCode: number, errorMessage: string) => {
         if ((this.pageDisposed || this.aiSuspended) || sessionId !== this.sessionId) return;
+        this.clearAsrRotateTimer();
         this.listening = false;
         this.stopCapture();
+        if (this.liveSync && errorCode === 1002200003) {
+          let kept = (this.transcript || this.lastResult).trim();
+          this.transcript = kept;
+          this.finalizedText = kept;
+          this.lastResult = kept;
+          this.lastShownText = kept;
+          this.scheduleLiveSync(false);
+          this.startRecognitionSegment(true);
+          return;
+        }
         if (this.liveSync) {
           this.handleLiveAborted('识别出错，已停止同步：' + errorCode + ' ' + errorMessage);
+          return;
+        }
+        if (errorCode === 1002200003) {
+          let kept = this.transcript.trim();
+          this.transcript = kept;
+          this.phase = kept ? 'editing' : 'ready';
+          this.status = kept ? '已达到单段语音上限，文字已保留，请点发送。' : '语音过长已截断，请重新说。';
           return;
         }
         this.phase = 'ready';
@@ -513,6 +547,51 @@ struct Index {
     } catch (e) { this.status = '热词更新失败，重启应用后恢复'; }
   }
 
+  private clearAsrRotateTimer(): void {
+    if (this.asrRotateTimer >= 0) { clearTimeout(this.asrRotateTimer); this.asrRotateTimer = -1; }
+    this.asrRotating = false;
+  }
+
+  private armAsrRotateTimer(): void {
+    if (this.asrRotateTimer >= 0) { clearTimeout(this.asrRotateTimer); this.asrRotateTimer = -1; }
+    let sid = this.sessionId;
+    this.asrRotateTimer = setTimeout(() => {
+      this.asrRotateTimer = -1;
+      if ((this.pageDisposed || this.aiSuspended) || !this.listening || !this.asrEngine || this.sessionId !== sid) return;
+      this.asrRotating = true;
+      this.listening = false;
+      this.phase = 'recognizing';
+      this.stopCapture();
+      try { this.asrEngine.finish(sid); }
+      catch (e) {
+        let err = e as BusinessError;
+        this.asrRotating = false;
+        if (this.liveSync) this.handleLiveAborted('自动换段失败，已停止同步:' + err.code);
+        else { this.phase = 'ready'; this.status = '自动换段失败:' + err.code; }
+      }
+    }, ASR_ROTATE_AT_MS);
+  }
+
+  private startRecognitionSegment(resuming: boolean = false): void {
+    if (!this.asrEngine) { this.status = '识别引擎还没准备好'; return; }
+    this.clearAsrRotateTimer();
+    this.sessionId = 'xy' + Date.now();
+    this.listening = true;
+    this.phase = 'listening';
+    this.status = this.liveSync ? '实时听写中 · 边说边写（勿移动电脑光标，不自动发送）' : (resuming ? '继续听写中…' : '我在听，请说…');
+    try {
+      let startExtra: Record<string, Object> = { 'maxAudioDuration': ASR_MAX_AUDIO_MS };
+      this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
+      this.pcmHead = 0; this.pcmCount = 0;
+      this.startMicFeed();
+      this.armAsrRotateTimer();
+    } catch (e) {
+      let err = e as BusinessError;
+      if (this.liveSync) this.handleLiveAborted('开始识别失败，已停止同步:' + err.code);
+      else { this.listening = false; this.phase = 'ready'; this.status = '开始识别失败:' + err.code; }
+    }
+  }
+
   private async ensureMicPermission(): Promise<boolean> {
     try {
       let at = abilityAccessCtrl.createAtManager();
@@ -527,6 +606,7 @@ struct Index {
     if (this.showSettings || this.showVocab) return;
     if (!this.listening && this.phase !== 'ready' && !(this.liveSync && this.phase === 'editing')) { return; }
     if (this.listening) {
+      this.clearAsrRotateTimer();
       this.listening = false;
       this.phase = 'recognizing';
       this.stopCapture();
@@ -542,22 +622,7 @@ struct Index {
       this.finalizedText = this.transcript;
       this.lastResult = this.transcript;
       this.lastShownText = this.transcript;
-      this.sessionId = 'xy' + Date.now();
-      this.listening = true;
-      this.phase = 'listening';
-      this.status = '继续听写中 · 会从改好的文字后面接着写…';
-      try {
-        let startExtra: Record<string, Object> = { 'maxAudioDuration': 120000 };
-        this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
-        this.pcmHead = 0; this.pcmCount = 0;
-        this.startMicFeed();
-      } catch (e) {
-        let err = e as BusinessError;
-        this.listening = false;
-        this.stopCapture();
-        this.phase = 'editing';
-        this.status = '继续听写启动失败:' + err.code + '，改好的文字仍在电脑里';
-      }
+      this.startRecognitionSegment(true);
       return;
     }
     if (this.pageDisposed || this.aiSuspended) return;
@@ -584,20 +649,7 @@ struct Index {
       this.phase = 'ready';
       this.status = '正在准备听…';
     }
-    this.sessionId = 'xy' + Date.now();
-    this.listening = true;
-    this.phase = 'listening';
-    this.status = mode === 'live' ? '实时听写中 · 边说边写（勿移动电脑光标，不自动发送）' : '我在听，请说…';
-    try {
-      let startExtra: Record<string, Object> = { 'maxAudioDuration': 120000 };
-      this.asrEngine.startListening({ sessionId: this.sessionId, audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }, extraParams: startExtra });
-      this.pcmHead = 0; this.pcmCount = 0;
-      this.startMicFeed();
-    } catch (e) {
-      let err = e as BusinessError;
-      if (mode === 'live') this.handleLiveAborted('开始识别失败，已停止同步:' + err.code);
-      else { this.listening = false; this.phase = 'ready'; this.status = '开始识别失败:' + err.code; }
-    }
+    this.startRecognitionSegment(false);
   }
 
   private startExplicitLiveDictation(): void {
@@ -607,6 +659,7 @@ struct Index {
 
   private editSpeechText(): void {
     if (!this.listening) return;
+    this.clearAsrRotateTimer();
     this.listening = false;
     this.stopCapture();
     let cancelled = this.sessionId;
@@ -632,6 +685,7 @@ struct Index {
 
   private clearSpeech(): void {
     if (!this.listening && this.phase !== 'editing' && this.phase !== 'ready') return;
+    this.clearAsrRotateTimer();
     let wasListening = this.listening;
     this.listening = false;
     this.stopCapture();
@@ -1017,6 +1071,7 @@ struct Index {
   }
 
   private handleLiveAborted(message: string): void {
+    this.clearAsrRotateTimer();
     let oldSid = this.liveSessionId;
     if (this.asrEngine && this.sessionId) {
       let sid = this.sessionId;
@@ -1055,6 +1110,7 @@ struct Index {
   }
 
   private async endLiveSession(silent: boolean = true): Promise<void> {
+    this.clearAsrRotateTimer();
     let sid = this.liveSessionId;
     if (this.liveSync) this.sentTranscriptBaseline = this.transcript;
     this.liveToken++;
@@ -1087,6 +1143,7 @@ struct Index {
   }
 
   private leaveLiveDictation(): void {
+    this.clearAsrRotateTimer();
     let cancelled = this.sessionId;
     this.listening = false;
     this.stopCapture();
@@ -1599,7 +1656,7 @@ struct Index {
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.4\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.5\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }
