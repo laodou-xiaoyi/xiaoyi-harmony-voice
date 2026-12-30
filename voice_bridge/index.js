@@ -168,6 +168,11 @@ export function isConfirmedAiTarget(profile) {
   return !!(profile && profile.send === true && profile.reply)
 }
 
+// 独立 WiFi 桥不能把 DSH 偷转到后台 CLI；配置了本机 DSH 桌面桥时必须走代理。
+export function shouldProxyDshDesktop(standalone, profile, config) {
+  return !!(standalone && profile && profile.id === "dsh" && config && config.dshPluginUrl && config.dshPluginToken)
+}
+
 export function isLiveTextTooLong(text) {
   return String(text ?? "").length > MAX_LIVE_TEXT_CHARS
 }
@@ -189,8 +194,14 @@ export function apply(ctx, config) {
   const tlsOptions = tlsCert ? { cert: fs.readFileSync(tlsCert), key: fs.readFileSync(tlsKey) } : null
   const attachmentRoot = String(cfg.attachmentDir ?? path.join(os.tmpdir(), "xiaoyi-voice-attachments"))
   const attachmentTtlMs = Number.isFinite(Number(cfg.attachmentTtlMs)) ? Math.max(60000, Number(cfg.attachmentTtlMs)) : ATTACHMENT_TTL_MS
-  // standalone：独立便携桥模式（不在 DSH 插件宿主里跑，没有 DSH 会话通道）
+  // standalone：独立便携桥模式；DSH 桌面请求通过本机 DSH 插件桥代理，不转后台 CLI。
   const standalone = cfg.standalone === true
+  const dshPluginUrl = String(cfg.dshPluginUrl ?? "").replace(/\/+$/, "")
+  const dshPluginToken = String(cfg.dshPluginToken ?? "")
+  const dshDesktopProxyEnabled = shouldProxyDshDesktop(standalone, { id: "dsh" }, {
+    dshPluginUrl,
+    dshPluginToken,
+  })
   if (!standalone && !configuredSession) throw new Error("xiaoyi-voice-bridge: config.sessionId is required")
   if (!token) throw new Error("xiaoyi-voice-bridge: config.token is required")
   const codebuddyConfig = {
@@ -288,6 +299,33 @@ export function apply(ctx, config) {
         }
       } catch (err) {}
     })()
+  }
+
+  async function requestDshPlugin(method, pathname, payload, timeoutMs = 12000) {
+    if (!dshDesktopProxyEnabled) {
+      return { status: 503, body: { ok: false, state: "error", code: "DSH_DESKTOP_UNAVAILABLE", error: "DSH 桌面桥还没配置，不能用后台 CLI 代替。" } }
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const response = await fetch(dshPluginUrl + pathname, {
+        method,
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-Xiaoyi-Token": dshPluginToken },
+        body: payload === null || payload === undefined ? undefined : JSON.stringify(payload),
+      })
+      const raw = await response.text()
+      let body = {}
+      try { body = raw ? JSON.parse(raw) : {} } catch {}
+      return { status: response.status, body }
+    } catch (error) {
+      return {
+        status: 503,
+        body: { ok: false, state: "error", code: "DSH_DESKTOP_UNAVAILABLE", error: "没连到 DSH 桌面插件桥，请确认 DeepSeek Harness 正在运行。" },
+      }
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   const jobs = new Map()
@@ -1316,7 +1354,21 @@ export function apply(ctx, config) {
               })
               return
             }
-            const useCliBackend = !!(targetProfile && (targetProfile.channel === "codebuddy-cli" || (standalone && targetProfile.id === "dsh")))
+            if (standalone && targetProfile && targetProfile.id === "dsh") {
+              const forwarded = await requestDshPlugin("POST", "/voice/text", {
+                text: payload.text,
+                requestId: payload.requestId,
+              }, 20000)
+              const forwardedBody = forwarded.status >= 200 && forwarded.status < 300
+                ? { ...forwarded.body, submitted: true, target: "dsh", targetName: "DSH / DeepSeek", targetVerified: true }
+                : forwarded.body
+              if (forwarded.status >= 200 && forwarded.status < 300) {
+                console.log("[xiaoyi-voice-bridge] proxied DSH desktop prompt requestId=" + String(payload.requestId || ""))
+              }
+              sendJson(res, forwarded.status, forwardedBody)
+              return
+            }
+            const useCliBackend = !!(targetProfile && targetProfile.channel === "codebuddy-cli")
             if (useCliBackend) {
               const text = typeof payload.text === "string" ? payload.text.trim() : ""
               if (!text) { sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "没有可发送的文字。" }); return }
@@ -1484,6 +1536,11 @@ export function apply(ctx, config) {
           const dictJob = dictationReplyJobs.get(requestId)
           if (dictJob) { sendJson(res, 200, dictationReplyView(dictJob)); return }
           const legacyJob = jobs.get(requestId)
+          if (!legacyJob && dshDesktopProxyEnabled) {
+            const forwarded = await requestDshPlugin("GET", "/voice/dictate/reply?requestId=" + encodeURIComponent(requestId), null, 12000)
+            sendJson(res, forwarded.status, forwarded.body)
+            return
+          }
           if (!legacyJob) { sendJson(res, 404, { ok: false, state: "error", error: "unknown requestId" }); return }
           const base = { ok: true, requestId, target: "dsh", targetName: "DSH / DeepSeek" }
           if (legacyJob.state === "done") sendJson(res, 200, { ...base, state: "done", reply: cleanReplyForDisplay(legacyJob.reply), reason: legacyJob.reason ?? null })

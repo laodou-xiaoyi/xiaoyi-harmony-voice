@@ -5,6 +5,7 @@ import {
   isLiveDictationEligible,
   shouldStartLiveDictation,
   isConfirmedAiTarget,
+  shouldProxyDshDesktop,
   isLiveTextTooLong,
   buildDshAttachmentPrompt,
 } from "./index.js"
@@ -21,6 +22,9 @@ assert.equal(shouldStartLiveDictation({ explicitLive: true }, { id: "chatgpt-des
 assert.equal(isConfirmedAiTarget(null), false, "普通窗口不能走 AI 主按钮")
 assert.equal(isConfirmedAiTarget({ id: "wechat", send: false, reply: null }), false, "只写不回复的窗口不能走 AI 主按钮")
 assert.equal(isConfirmedAiTarget({ id: "chatgpt-desktop", send: true, reply: { strategy: "chatgpt-desktop" } }), true, "已确认的 AI 对话窗口可以接收主按钮文本")
+assert.equal(shouldProxyDshDesktop(true, { id: "dsh" }, { dshPluginUrl: "http://127.0.0.1:17890", dshPluginToken: "x" }), true, "独立桥的 DSH 前台必须转给桌面桥")
+assert.equal(shouldProxyDshDesktop(true, { id: "dsh" }, { dshPluginUrl: "", dshPluginToken: "" }), false, "未配置桌面桥时不能假装可用")
+assert.equal(shouldProxyDshDesktop(false, { id: "dsh" }, { dshPluginUrl: "http://127.0.0.1:17890", dshPluginToken: "x" }), false, "DSH 插件自身不能递归代理")
 assert.equal(isLiveTextTooLong("a".repeat(1000)), false)
 assert.equal(isLiveTextTooLong("a".repeat(1001)), true)
 assert.equal(isLiveTextTooLong("a".repeat(4000)), true)

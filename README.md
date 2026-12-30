@@ -32,7 +32,7 @@
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
 | 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
 | WorkBuddy AI | 已实测：桌面窗口直发（文字/图片），发送后从本机会话 JSONL 取回回复；默认走 WorkBuddy 桌面端当前模型 |
-| DSH / DeepSeek | 独立桥下经 DeepSeek-V4.1-Flash 回答成功；DSH 插件模式保留为可选 |
+| DSH / DeepSeek | WiFi 独立桥检测到前台 DSH 时，代理到本机 DSH 桌面插件；用户语音和回复显示在当前 DSH 桌面对话，不再转后台 CLI |
 | 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
 | ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
 | Qoder CN / 微信 | 沿用已验证的 UIA 通道与安全规则 |
@@ -50,7 +50,7 @@
 - 独立启动：`node standalone.mjs`；本机正式配置监听 Wi‑Fi 局域网 HTTPS `https://0.0.0.0:17891`，手机填写 `https://192.168.31.64:17891`。
 - 鸿蒙手机端内置本机自签 CA 与 SPKI 固定指纹；同一 Wi‑Fi 下直接连接，AI 语音助手不需要常插 USB 数据线。
 - USB 反向端口 `17891` 仍保留为兼容/回退通道；`18080/18081` 专供 USB 音响。
-- **不依赖 DSH 运行**：DSH 仅作为可选插件通道保留；WorkBuddy 目标直接操作桌面窗口并从本机会话读回复；DeepSeek 独立模式走 CodeBuddy CLI。
+- **DSH 桌面可见**：配置 `dshPluginUrl` 与 `dshPluginToken` 后，独立桥识别到前台 DeepSeek Harness 会把文字转给本机 DSH 桌面插件并取回回复；DSH 未运行或配置缺失时明确报错，不再偷偷改走后台 CodeBuddy CLI。其他 AI 仍由独立桥直接驱动。
 
 ### 2. USB 音频桥（手机当音响）
 

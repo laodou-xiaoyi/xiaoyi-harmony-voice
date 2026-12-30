@@ -9,14 +9,14 @@
 - 接收手机发来的文字/语音转写；
 - 识别当前前台 AI 窗口，或使用配置的 CLI 后端；
 - 将文字发送给 AI，并把回复返回给手机；
-- 默认只监听 `127.0.0.1`，手机通过 HDC/ADB 反向端口访问。
+- 本机正式配置监听 `0.0.0.0:17891` 的 HTTPS；也保留 `127.0.0.1` + HDC/ADB 反向端口模式。
 
 ## 后端与客户端
 
 | 客户端 | 通道 | 状态 |
 |---|---|---|
 | WorkBuddy AI | `uia` 桌面窗口 SendInput + 本地会话 JSONL 读取回复（默认走当前桌面聊天/免费模型） | 已实测 |
-| DSH / DeepSeek | DSH 插件模式为 `dsh-api`；独立模式走 CodeBuddy CLI DeepSeek | 已实测 |
+| DSH / DeepSeek | DSH 插件为 `dsh-api`；独立 WiFi 桥检测到前台 DSH 时，经 `dshPluginUrl/Token` 代理到桌面插件 17890，语音与回复显示在当前 DSH 桌面会话 | 已实测 |
 | 豆包工作 | `uia` + 专用提取器 | 已实测 |
 | ChatGPT / Codex 桌面端 | `uia` + ProseMirror 焦点 + 专用提取器 | 已验证 |
 | Qoder CN | `uia` + 回合配对提取器 | 已实测 |
@@ -43,7 +43,7 @@ node standalone.mjs
 
 也可以使用 `start_voice_bridge.ps1` 自动生成随机 token、后台启动并写日志。
 
-WorkBuddy 桌面端默认直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复；不再默认转交 CLI。读取时只认本次发送后新增的真实用户消息，忽略 `<cb_summary>` 上下文摘要和早于本次监听的旧消息，避免串到别的会话或上一轮回复。DeepSeek 独立模式仍走 CodeBuddy CLI，默认入口：
+WorkBuddy 桌面端默认直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复；不再默认转交 CLI。读取时只认本次发送后新增的真实用户消息，忽略 `<cb_summary>` 上下文摘要和早于本次监听的旧消息，避免串到别的会话或上一轮回复。独立 WiFi 桥的 DSH 前台请求配置 `dshPluginUrl`（本机为 `http://127.0.0.1:17890`）与 `dshPluginToken` 后，会转发到 DSH 桌面 `/voice/text`，回复通过同一桥回传；这条 DSH 路径不会退回后台 CLI。显式 DeepSeek 独立通道仍可使用 CodeBuddy CLI，默认入口：
 `%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\bin\codebuddy`，
 也可在配置中用 `codebuddyEntry` 指定。
 

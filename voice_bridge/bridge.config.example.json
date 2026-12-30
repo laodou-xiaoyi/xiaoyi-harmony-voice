@@ -8,5 +8,7 @@
   "codebuddyEffort": "minimal",
   "codebuddyCwd": "",
   "tlsCert": "",
-  "tlsKey": ""
+  "tlsKey": "",
+  "dshPluginUrl": "http://127.0.0.1:17890",
+  "dshPluginToken": ""
 }

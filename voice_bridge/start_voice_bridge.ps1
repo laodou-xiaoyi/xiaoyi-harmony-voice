@@ -25,6 +25,8 @@ if (-not (Test-Path -LiteralPath $configPath)) {
     codebuddyCwd = (Split-Path -Parent $root)
     tlsCert = if ($useTls) { $tlsCertPath.Replace("\", "/") } else { "" }
     tlsKey = if ($useTls) { $tlsKeyPath.Replace("\", "/") } else { "" }
+    dshPluginUrl = "http://127.0.0.1:17890"
+    dshPluginToken = ""
   }
   [System.IO.File]::WriteAllText($configPath, ($cfg | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
   Write-Output "Created local voice bridge config with a random token."
