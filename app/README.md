@@ -1,6 +1,6 @@
 # 小逸鸿蒙版（HarmonyOS NEXT）
 
-当前版本：2.2.6（versionCode 2020600），面向 Mate60 / HarmonyOS NEXT。
+当前版本：2.2.7（versionCode 2020700），面向 Mate60 / HarmonyOS NEXT。
 
 ## 已实现
 
@@ -11,8 +11,8 @@
 - 实时听写：主按钮固定走 AI 对话，只有用户点“实时听写”才调用 `/voice/live/start`；检测失败、AI 窗口或没有可写光标框时都不会进入听写。普通编辑框单段识别上限 60 秒，50 秒时自动无缝换段并保留全文，避免触发 CoreSpeechKit `1002200003`。
 - 拍照、选文件、直接粘贴文字发送。
 - 手动词库新增完整词条；一次性最长匹配；自动学习仅在发送成功后保存；词条作为 `sysGeneralLexicon` 热词参与识别。
-- 环形 PCM 缓冲、资源释放、TTS requestId 对齐、断网同编号重试一次、95 秒总超时；TTS 播放中主按钮可随时停止朗读。
-- 版本 2.2.6，release 构建不含 sourceMaps。
+- 环形 PCM 缓冲、资源释放、TTS requestId 对齐、断网同编号重试一次、95 秒总超时；TTS 按 `CompleteResponse.type` 区分合成完成（0）与播放完成（1），播放中主按钮全程可停止朗读。
+- 版本 2.2.7，release 构建不含 sourceMaps。
 - 主界面：AI语音助手标题、副标题、卡片式“你 / AI”、单个主按钮、“拍照给AI / 选文件发给AI / 实时听写 / 词库”四入口；听写页和词库页都有返回 AI 助手按钮，系统返回键也能关闭。实时听写取消整段“清除”，点文字即可暂停改错，点“改好了，继续听写”后在修改后的内容后面继续追加。
 
 ## 构建
@@ -35,9 +35,9 @@ node Y:/tools/package/dist/cli.js build --modules entry --product default --buil
 
 ## 当前产物
 
-- 文件：`dist/xiaoyi-harmony-2.2.6.hap` 与 `../dist/xiaoyi-harmony-2.2.6.hap`
-- 版本：2.2.6
-- SHA-256：`86333EE6388D5EF26DE3EE508CFFBACD5F29E596FD501CA187CDCBA17ACE3F1F`
+- 文件：`dist/xiaoyi-harmony-2.2.7.hap` 与 `../dist/xiaoyi-harmony-2.2.7.hap`
+- 版本：2.2.7
+- SHA-256：`1708919177899395855A0DDB8563FDCA367F14906C516ED0064387E6F41C509C`
 - release、非 debug、无 sourceMaps
 
 ## 已知边界

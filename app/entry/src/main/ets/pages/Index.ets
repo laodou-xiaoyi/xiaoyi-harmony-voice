@@ -397,6 +397,7 @@ struct Index {
       },
       onComplete: (requestId: string, response: textToSpeech.CompleteResponse) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
+        if (response.type === 0) { if (this.phase === 'speaking') this.status = '小逸正在朗读…'; return; }
         this.activeTtsRequestId = '';
         if (this.phase === 'speaking') { this.phase = 'ready'; this.status = '说完了 · 可以继续说话'; }
       },
@@ -1664,7 +1665,7 @@ struct Index {
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.6\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.7\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }
