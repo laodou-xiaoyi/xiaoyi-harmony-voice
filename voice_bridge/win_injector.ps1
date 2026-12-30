@@ -687,6 +687,18 @@ function Test-WindowProfileMatch([long]$expectedHwnd, [uint32]$fgPid) {
   } catch { return $false }
 }
 
+function Test-SameFocusedIdentity($snap, [long]$expectedHwnd, [uint32]$fgPid) {
+  if ($null -eq $snap) { return $false }
+  try {
+    if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $expectedHwnd) { return $false }
+    $wpid = [uint32]0; [void][XiaoyiDictationInjector]::GetWindowThreadProcessId([IntPtr]$expectedHwnd, [ref]$wpid)
+    if ($wpid -ne $fgPid) { return $false }
+    if ($snap.Mode -eq "window_focus") { return (Test-WindowProfileMatch $expectedHwnd $fgPid) }
+    $now = Get-FocusSnapshot
+    return ($null -ne $now -and $now.RuntimeId -eq $snap.RuntimeId -and $now.ProcessId -eq $snap.ProcessId -and $now.NativeWindowHandle -eq $snap.NativeWindowHandle -and (Test-EditableElement $now.Element))
+  } catch { return $false }
+}
+
 function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
   try {
     # 整窗焦点兜底：UIA 焦点元素是 Window / Document / 拿不到，都不看；
@@ -1109,18 +1121,22 @@ while ($true) {
           # Never write partially: a plain Enter inside chat text would submit early/multiple times.
           $res = "ERR" + $tabChar + "CHAT_MULTILINE_REFUSED" + $tabChar + "0"
         } else {
+          $beforeText = ""
+          if ($autoSubmit -and $profileSend -and $focusBefore.Mode -eq "uia_edit") { try { $beforeText = ([string](Get-ControlText $focusBefore.Element)).Trim() } catch {} }
           $res = [XiaoyiDictationInjector]::Send($text, $h.ToInt64())
           if ($autoSubmit -and $profileSend -and $focusBefore.Mode -eq "uia_edit" -and -not [string]::IsNullOrEmpty($text) -and
               $res.StartsWith("ERR" + $tabChar + "INJECT_FAILED" + $tabChar)) {
-            try {
-              $afterFocus = Get-FocusSnapshot
-              $actualText = if ($null -ne $afterFocus) { Get-ControlText $afterFocus.Element } else { "" }
-              if ($actualText -and $actualText.Contains($text)) {
-                # SendInput 可能只丢了尾部 key-up，但文字已经完整进入输入框；继续执行回车。
-                $focusBefore = $afterFocus
-                $res = "OK" + $tabChar + $text.Length + $tabChar + "0"
-              }
-            } catch {}
+            $expected = $text.Trim(); $deadline = [DateTime]::UtcNow.AddMilliseconds(1600)
+            # SendInput 可能丢尾部 key-up，UIA 刷新也有延迟；确认本次全文落框后再回车。
+            do {
+              try {
+                $after = Get-FocusSnapshot
+                $actual = if ($null -ne $after) { ([string](Get-ControlText $after.Element)).Trim() } else { "" }
+                if ($expected -and $actual.Contains($expected) -and $actual -ne $beforeText) { $focusBefore = $after; $res = "OK" + $tabChar + $text.Length + $tabChar + "0"; break }
+              } catch {}
+              if ([DateTime]::UtcNow -ge $deadline -or -not $expected) { break }
+              Start-Sleep -Milliseconds 120
+            } while ($true)
           }
           if ($autoSubmit -and $res.StartsWith("OK" + $tabChar)) {
             if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $h.ToInt64()) {

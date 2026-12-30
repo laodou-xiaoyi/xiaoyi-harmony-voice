@@ -50,6 +50,12 @@ foreach ($file in $psFiles) {
   if ($parseErrors.Count -gt 0) { Fail-Check ("PowerShell syntax: " + $file.Name) }
 }
 
+$injectorAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo "voice_bridge\win_injector.ps1"), [ref]$null, [ref]$null)
+$injectorHelpers = @($injectorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name } | Sort-Object -Unique)
+$injectorCommands = @($injectorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and ($_ -match '^(Test|Get|Resolve)-') } | Sort-Object -Unique)
+$missingHelpers = @($injectorCommands | Where-Object { $_ -notin $injectorHelpers -and $_ -notin @("Get-Item", "Get-Content", "Get-Process", "Test-Path") })
+Require-Check ($missingHelpers.Count -eq 0) ("undefined injector helper: " + ($missingHelpers -join ", "))
+
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 Require-Check ([bool]$node) "node.exe not found"
 if ($node) {
