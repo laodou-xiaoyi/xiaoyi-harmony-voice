@@ -5,6 +5,12 @@ const T = (rid, name, x, y, w, h, parentName = "对话") => ({ type: "ControlTyp
 const B = (name, x, y, w, h) => ({ name, x, y, w, h, rid: "b-" + name })
 const base = {
   ok: true, hwnd: 1, pid: 1,
+  text: [
+    "你说：", "现在调试好了吗", "7:51", "复制消息", "用时 9秒",
+    "ChatGPT 说：", "我先查一下", "已运行", "2", " 条命令",
+    "ChatGPT 说：", "第一段回答", "工具后第二段",
+    "复制", "更多操作", "7:52", "添加文件等内容", "右侧预览内容"
+  ].join("\n"),
   focused: { enabled: true, hasKeyboardFocus: true, offscreen: false, processId: 1, controlType: "ControlType.Edit", className: "ProseMirror ProseMirror-focused", name: "使用 ChatGPT 工作", x: 584, y: 932, w: 713, h: 40 },
   edits: [{ type: "ControlType.Edit", name: "使用 ChatGPT 工作", cls: "ProseMirror ProseMirror-focused", x: 584, y: 932, w: 713, h: 40 }],
   elements: [
@@ -32,6 +38,8 @@ const base = {
   assert.equal(r.text, "第一段回答\n工具后第二段")
   assert.ok(!r.text.includes("7:51"))
   assert.ok(!r.text.includes("执行了"))
+  assert.ok(!r.text.includes("我先查一下"))
+  assert.ok(!r.text.includes("右侧预览"))
 }
 
 // 2) 出现“停止”或正在执行状态时绝不判定完成
@@ -61,7 +69,11 @@ const base = {
 
 // 3) 后续用户消息和其时间戳不能混入当前回答
 {
-  const withNextTurn = { ...base, elements: [...base.elements, T("u-marker-2", "你说：", 1307, 594, 2, 1), T("q2", "下一句", 1180, 606, 100, 21), T("time-2", "7:52", 1244, 646, 27, 20, ""), T("a-marker-3", "ChatGPT 说：", 572, 686, 2, 1), T("a-3", "下一轮回答", 572, 688, 600, 21)] }
+  const withNextTurn = {
+    ...base,
+    text: [...base.text.split("\n").slice(0, -2), "你说：", "下一句", "7:53", "ChatGPT 说：", "下一轮回答"].join("\n"),
+    elements: [...base.elements, T("u-marker-2", "你说：", 1307, 594, 2, 1), T("q2", "下一句", 1180, 606, 100, 21), T("time-2", "7:52", 1244, 646, 27, 20, ""), T("a-marker-3", "ChatGPT 说：", 572, 686, 2, 1), T("a-3", "下一轮回答", 572, 688, 600, 21)]
+  }
   const r = extractChatGptDesktopReply(withNextTurn, null, "现在调试好了吗")
   assert.equal(r.ok, true)
   assert.equal(r.text, "第一段回答\n工具后第二段")
@@ -87,6 +99,53 @@ const base = {
   assert.equal(r.text, "照片里是一张宣传卡片")
   const none = extractChatGptDesktopReply(baseline, baseline, "", "image")
   assert.equal(none.ok, false)
+}
+
+// 5) 文档文本兜底：问题节点滚出屏幕后仍能按原问题定位，并且只取最后一段正式回复
+{
+  const docText = [
+    "你说：", "现在调试好了吗", "7:51", "复制消息", "用时 9秒",
+    "ChatGPT 说：", "我先查一下", "已运行", "2", " 条命令",
+    "ChatGPT 说：", "最终回答第一段", "• 第二段",
+    "复制", "更多操作", "7:52", "添加文件等内容",
+    "# 架构收敛报告", "右侧预览内容"
+  ].join("\n")
+  const docSnap = { ok: true, focused: base.focused, text: docText }
+  const r = extractChatGptDesktopReply(docSnap, null, "现在调试好了吗")
+  assert.equal(r.ok, true)
+  assert.equal(r.source, "document")
+  assert.equal(r.text, "最终回答第一段\n• 第二段")
+  assert.ok(!r.text.includes("我先查一下"))
+  assert.ok(!r.text.includes("右侧预览"))
+}
+
+// 6) 元素提取不能把右侧 Markdown 预览和工具状态行混进回复
+{
+  const polluted = {
+    ...base,
+    elements: [
+      ...base.elements,
+      T("right-pane", "右侧预览内容", 1377, 420, 300, 21, "使用 Markdown 编写…"),
+      T("run-text", "已运行", 572, 455, 49, 21),
+      T("cmd-text", " 条命令", 625, 455, 53, 21)
+    ],
+    buttonRects: [...base.buttonRects, B("已读取4 个文件已运行 13 条命令", 568, 454, 269, 24)]
+  }
+  const r = extractChatGptDesktopReply(polluted, null, "现在调试好了吗")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "第一段回答\n工具后第二段")
+  assert.ok(!r.text.includes("右侧预览"))
+  assert.ok(!r.text.includes("已运行"))
+}
+
+// 7) 离屏残留的“停止”按钮不能把已完成的回复永久判成忙碌
+{
+  const offscreenStop = {
+    ...base,
+    buttonRects: [...base.buttonRects, { ...B("停止", 0, 0, 1, 1), off: true, offscreen: true }],
+    elements: [...base.elements, { type: "ControlType.Button", name: "停止", x: 0, y: 0, w: 1, h: 1, rid: "off-stop", off: true, offscreen: true }]
+  }
+  assert.equal(isChatGptDesktopGenerating(offscreenStop), false)
 }
 
 console.log("CHATGPT_DESKTOP_EXTRACT_TESTS_PASS")

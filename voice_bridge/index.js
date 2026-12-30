@@ -26,7 +26,7 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.3"
+const BRIDGE_VERSION = "0.5.4"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -1353,6 +1353,7 @@ export function apply(ctx, config) {
                   })
                   return false
                 }
+                baseline = snap
                 return true
               }
               if (!(await checkIdle())) return

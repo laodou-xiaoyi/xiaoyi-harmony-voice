@@ -116,7 +116,7 @@ function Get-Snapshot([long]$Hwnd) {
           $count++
         } else { $truncated = $true }
         if ($name -and $null -ne $ix) {
-          if ($ct -eq 'ControlType.Button') { [void]$btnRects.Add(@{ name = $name.Trim(); x = $ix; y = $iy; w = $iw; h = $ih; rid = $rid }) }
+          if ($ct -eq 'ControlType.Button') { [void]$btnRects.Add(@{ name = $name.Trim(); x = $ix; y = $iy; w = $iw; h = $ih; rid = $rid; off = $off; offscreen = $off }) }
           elseif ($ct -eq 'ControlType.Text' -or $ct -eq 'ControlType.ListItem' -or $ct -eq 'ControlType.DataItem') { [void]$entries.Add(@{ type = $ct; name = $name; x = $ix; y = $iy; w = $iw; h = $ih; offscreen = $off; rid = $rid }) }
           elseif ($ct -eq 'ControlType.Image') { [void]$images.Add(@{ name = $name; x = $ix; y = $iy; w = $iw; h = $ih; offscreen = $off; rid = $rid }) }
         }

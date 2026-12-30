@@ -403,7 +403,7 @@ struct Index {
       onStop: (requestId: string, response: textToSpeech.StopResponse) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
         this.activeTtsRequestId = '';
-        if (this.phase === 'speaking') { this.phase = 'ready'; }
+        if (this.phase === 'speaking') { this.phase = 'ready'; this.status = '已停止朗读 · 可以继续说话'; }
       },
       onData: (requestId: string, audio: ArrayBuffer, response: textToSpeech.SynthesisResponse) => {},
       onError: (requestId: string, errorCode: number, errorMessage: string) => {
@@ -744,11 +744,12 @@ struct Index {
     if (this.phase === 'listening') return '说完，发送';
     if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) return '发送';
     if (this.phase === 'ready') return '点一下，开始说话';
-    if (this.phase === 'speaking') return this.replySpeaker + '正在说话…';
+    if (this.phase === 'speaking') return '停止朗读（点此打断）';
     return '处理中…';
   }
 
   private onMainClick(): void {
+    if (this.phase === 'speaking') { this.stopSpeaking(); return; }
     if (this.liveSync) {
       if (this.phase === 'listening' || this.phase === 'editing' || this.phase === 'ready') this.onTalkClick(true);
       return;
@@ -801,6 +802,7 @@ struct Index {
     s = s.replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '');
     s = s.replace(/^[ \t]*>[ \t]?/gm, '');
     s = s.replace(/^[ \t]*[-*+][ \t]+/gm, '');
+    s = s.replace(/^[ \t]*•[ \t]+/gm, '');
     s = s.replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, '');
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '$1');
     s = s.replace(/__([^_\n]+)__/g, '$1');
@@ -1492,6 +1494,12 @@ struct Index {
     }
   }
 
+  private stopSpeaking(): void {
+    if (this.phase !== 'speaking') return;
+    this.activeTtsRequestId = ''; if (this.ttsEngine) { try { this.ttsEngine.stop(); } catch (e) {} }
+    this.phase = 'ready'; this.status = '已停止朗读 · 可以继续说话';
+  }
+
   // ---------- 界面 ----------
   @Builder
   SettingsPanel() {
@@ -1638,8 +1646,8 @@ struct Index {
               .enabled(this.ready).onClick(() => { this.clearSpeech(); })
           }
           Button(this.mainButtonText()).fontSize(21).height('100%').layoutWeight(1)
-            .backgroundColor((this.liveSync && this.phase === 'listening') ? '#F48C6C' : '#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
-            .enabled(this.ready && (this.phase === 'ready' || this.phase === 'listening' || this.phase === 'editing'))
+            .backgroundColor((this.phase === 'speaking' || (this.liveSync && this.phase === 'listening')) ? '#F48C6C' : '#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+            .enabled(this.ready && (this.phase === 'ready' || this.phase === 'listening' || this.phase === 'editing' || this.phase === 'speaking'))
             .onClick(() => { this.onMainClick(); })
         }.width('100%').height(78).margin({ top: 4 })
 
@@ -1656,7 +1664,7 @@ struct Index {
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.5\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.6\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }

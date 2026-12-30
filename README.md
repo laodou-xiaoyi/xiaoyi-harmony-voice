@@ -9,7 +9,7 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.5（尚未发布）。
+- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.6（尚未发布）。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
@@ -27,10 +27,10 @@
 
 | 组件 | 状态 |
 |---|---|
-| 鸿蒙应用 2.2.5 | 在 2.2.4 分形收敛基线上修复长语音：60 秒安全上限、50 秒自动换段并保留全文；ChatGPT/Codex 注入前做双次忙碌/界面预检，忙时返回 `TARGET_BUSY`；部分按键事件丢失时在 1.6 秒内轮询 UIA，确认全文已进入输入框后继续回车 |
+| 鸿蒙应用 2.2.6 | 在 2.2.5 基线上修复 ChatGPT/Codex 回复取回：按完整文档文本定位本轮问题，只取最后一段正式回复并排除右侧编辑器与工具状态；TTS 播放时主按钮变为“停止朗读（点此打断）”，点一下立即停播并可继续说话 |
 | 安卓应用 2.2.0 | 已构建调试 APK（约 64 MB）；本轮本机未连接安卓真机，实时听写代码与 2.1.0 已验证的 AI/USB 链路已合入，待接上安卓真机复测 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
-| 独立语音桥 0.4.0 | 不依赖 DSH 宿主，单元测试全部通过 |
+| 独立语音桥 0.5.4 | 不依赖 DSH 宿主，ChatGPT/Codex 回复提取、长语音与自动回车回归通过 |
 | WorkBuddy AI | 已实测：桌面窗口直发（文字/图片），发送后从本机会话 JSONL 取回回复；默认走 WorkBuddy 桌面端当前模型 |
 | DSH / DeepSeek | WiFi 独立桥检测到前台 DSH 时，代理到本机 DSH 桌面插件；用户语音和回复显示在当前 DSH 桌面对话，不再转后台 CLI |
 | 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
@@ -88,7 +88,7 @@
 3. 打开手机“小逸鸿蒙”；默认 Wi‑Fi 地址为 `https://192.168.31.64:17891`，首次安装需在“桥设置”确认口令与电脑一致。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：`dist/xiaoyi-harmony-2.2.5.hap`
+安装包：`dist/xiaoyi-harmony-2.2.6.hap`
 
 ### 安卓版
 
