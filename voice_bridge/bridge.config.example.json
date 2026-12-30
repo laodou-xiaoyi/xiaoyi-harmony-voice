@@ -1,14 +1,10 @@
 {
-  "host": "127.0.0.1",
-  "port": 17890,
+  "host": "0.0.0.0",
+  "port": 17891,
   "token": "请改成至少32位随机口令",
-  "debug": false,
   "standalone": true,
-  "codebuddyModel": "deepseek-v4.1-flash",
-  "codebuddyEffort": "minimal",
-  "codebuddyCwd": "",
-  "tlsCert": "",
-  "tlsKey": "",
+  "tlsCert": "tls/bridge-cert.pem",
+  "tlsKey": "tls/bridge-key.pem",
   "dshPluginUrl": "http://127.0.0.1:17890",
   "dshPluginToken": ""
 }

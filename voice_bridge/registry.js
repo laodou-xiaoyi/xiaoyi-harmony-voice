@@ -80,7 +80,6 @@ function normalizeProfile(raw, index) {
     requireChatFocus: raw.requireChatFocus === true,
     send: raw.send === true,
     focusFallback: raw.focusFallback === "window" ? "window" : null,
-    writeMode: String(raw.writeMode ?? "sendinput"),
     reply,
     attachments: { ...DEFAULT_ATTACHMENTS, ...(raw.attachments && typeof raw.attachments === "object" ? raw.attachments : {}) },
   }

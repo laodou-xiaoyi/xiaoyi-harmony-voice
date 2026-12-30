@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "max_operator_tools": 17,
+  "max_http_routes": 11,
+  "max_target_profiles": 6,
+  "baseline_main_lines": 9514,
+  "max_main_lines_after_10_percent_reduction": 8562,
+  "operator_tools": [
+    "pc_bridge/audio_bridge.py",
+    "pc_bridge/control.ps1",
+    "pc_bridge/device_tools.ps1",
+    "pc_bridge/install_android_app.ps1",
+    "pc_bridge/install_deps.ps1",
+    "pc_bridge/install_phone_app.ps1",
+    "pc_bridge/install_voice_bridge_autostart.ps1",
+    "pc_bridge/install_vbcable.ps1",
+    "pc_bridge/port_watchdog.ps1",
+    "pc_bridge/setup_device_ports.ps1",
+    "pc_bridge/verify.ps1",
+    "pc_bridge/start_all.cmd",
+    "pc_bridge/stop_all.cmd",
+    "pc_bridge/install_android_app.cmd",
+    "pc_bridge/install_harmony_app.cmd",
+    "pc_bridge/install_virtual_microphone.cmd",
+    "voice_bridge/standalone.mjs"
+  ],
+  "http_routes": [
+    "/voice/health",
+    "/voice/targets",
+    "/voice/live/start",
+    "/voice/live/update",
+    "/voice/live/end",
+    "/voice/text",
+    "/voice/dictate",
+    "/voice/dictate/reply",
+    "/voice/image",
+    "/voice/file"
+  ],
+  "target_profiles": [
+    "dsh",
+    "doubao",
+    "qoder",
+    "workbuddy",
+    "chatgpt-desktop",
+    "yuanbao"
+  ]
+}

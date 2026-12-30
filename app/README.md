@@ -1,6 +1,6 @@
 # 小逸鸿蒙版（HarmonyOS NEXT）
 
-当前版本：2.2.3（versionCode 2020300），面向 Mate60 / HarmonyOS NEXT。
+当前版本：2.2.4（versionCode 2020400），面向 Mate60 / HarmonyOS NEXT。
 
 ## 已实现
 
@@ -12,7 +12,7 @@
 - 拍照、选文件、直接粘贴文字发送。
 - 手动词库新增完整词条；一次性最长匹配；自动学习仅在发送成功后保存；词条作为 `sysGeneralLexicon` 热词参与识别。
 - 环形 PCM 缓冲、资源释放、TTS requestId 对齐、断网同编号重试一次、95 秒总超时。
-- 版本 2.2.3，release 构建不含 sourceMaps。
+- 版本 2.2.4，release 构建不含 sourceMaps。
 - 主界面：AI语音助手标题、副标题、卡片式“你 / AI”、单个主按钮、“拍照给AI / 选文件发给AI / 实时听写 / 词库”四入口；听写页和词库页都有返回 AI 助手按钮，系统返回键也能关闭。实时听写取消整段“清除”，点文字即可暂停改错，点“改好了，继续听写”后在修改后的内容后面继续追加。
 
 ## 构建
@@ -35,9 +35,9 @@ node Y:/tools/package/dist/cli.js build --modules entry --product default --buil
 
 ## 当前产物
 
-- 文件：`dist/xiaoyi-harmony-2.2.3.hap` 与 `../dist/xiaoyi-harmony-2.2.3.hap`
-- 版本：2.2.3
-- SHA-256：`B1DA654462CEB7E6C9A358DEE1B5FE9978ED35A1DC6728FB256260918E042638`
+- 文件：`dist/xiaoyi-harmony-2.2.4.hap` 与 `../dist/xiaoyi-harmony-2.2.4.hap`
+- 版本：2.2.4
+- SHA-256：`DCAAF34EC221E563A2D84D79F00DC3303487BAD628DD00516572B3CB638C2070`
 - release、非 debug、无 sourceMaps
 
 ## 已知边界

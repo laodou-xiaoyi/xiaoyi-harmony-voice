@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $hdc = Join-Path $PSScriptRoot "tools\hdc.exe"
-$hap = Join-Path (Split-Path -Parent $PSScriptRoot) "app\dist\xiaoyi-harmony-2.2.3.hap"
+$hap = Join-Path (Split-Path -Parent $PSScriptRoot) "app\dist\xiaoyi-harmony-2.2.4.hap"
 $env:PATH = (Split-Path -Parent $hdc) + ";" + $env:PATH
 
 if (-not (Test-Path -LiteralPath $hdc)) { throw "HDC executable not found: $hdc" }

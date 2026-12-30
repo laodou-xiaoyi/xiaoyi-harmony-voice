@@ -219,73 +219,6 @@ public static class XiaoyiDictationInjector
         return SendInput(2, a, Marshal.SizeOf(typeof(INPUT))) == 2;
     }
 
-    // WeChat-only (already gated by PowerShell to Weixin.exe/Qt top window).
-    // Save the clipboard, paste CF_UNICODETEXT, verify with Ctrl+A/C, collapse the
-    // selection with Right (leave text in box), and restore the exact clipboard in
-    // all paths. Never sends Enter.
-    public static string PasteExactWeixin(string text, long expectedHwnd)
-    {
-        if (GetForegroundWindow().ToInt64() != expectedHwnd) return "ERR\tFOREGROUND_CHANGED\t0";
-        if (IsDown(0x10) || IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C)) return "ERR\tMODIFIER_DOWN\t0";
-        List<ClipItem> backup;
-        if (!SnapshotClipboard(out backup)) return "ERR\tINJECT_FAILED\t0";
-        string outcome = "ERR\tINJECT_FAILED\t0";
-        bool didVerify = false;
-        bool pasteAttempted = false;
-        try
-        {
-            if (SetClipboardUnicode(text) && SendCtrlCombo(0x56))
-            {
-                pasteAttempted = true;
-                if (StillSameWindowFocus(expectedHwnd))
-                {
-                System.Threading.Thread.Sleep(300);
-                string sentinel = "XiaoyiClipboardSentinel-" + Guid.NewGuid().ToString("N");
-                if (StillSameWindowFocus(expectedHwnd) && SetClipboardUnicode(sentinel))
-                {
-                    string checkSentinel = ReadClipboardUnicode();
-                    if (checkSentinel == sentinel && checkSentinel != text)
-                    {
-                        uint seqSentinel = GetClipboardSequenceNumber();
-                        if (StillSameWindowFocus(expectedHwnd) && SendCtrlCombo(0x41))
-                        {
-                            System.Threading.Thread.Sleep(80);
-                            if (SendCtrlCombo(0x43))
-                            {
-                                for (int i = 0; i < 30; i++)
-                                {
-                                    if (GetClipboardSequenceNumber() != seqSentinel && ReadClipboardUnicode() == text) { didVerify = true; break; }
-                                    System.Threading.Thread.Sleep(50);
-                                }
-                            }
-                            SendRightArrow();
-                            System.Threading.Thread.Sleep(80);
-                        }
-                    }
-                }
-                }
-            }
-            if (didVerify && StillSameWindowFocus(expectedHwnd))
-            {
-                int nl = 0;
-                for (int i = 0; i < text.Length; i++)
-                {
-                    char c = text[i];
-                    if (c == '\r') { nl++; if (i + 1 < text.Length && text[i + 1] == '\n') i++; }
-                    else if (c == '\n') nl++;
-                }
-                outcome = "OK\t" + text.Length + "\t" + nl;
-            }
-            else if (pasteAttempted)
-            {
-                outcome = "ERR\tINJECT_FAILED\t" + text.Length;
-            }
-        }
-        catch { outcome = pasteAttempted ? "ERR\tINJECT_FAILED\t" + text.Length : "ERR\tINJECT_FAILED\t0"; }
-        bool restored = RestoreClipboard(backup);
-        if (!restored) outcome = "ERR\tINJECT_FAILED\t" + (pasteAttempted ? text.Length : 0);
-        return outcome;
-    }
     static bool SetClipboardImage(byte[] dib, byte[] png)
     {
         uint pngfmt = RegisterClipboardFormat("PNG");
@@ -732,7 +665,6 @@ function Get-EditableFocus([long]$expectedHwnd, [uint32]$fgPid) {
       $snap = Get-FocusSnapshot
       if ($null -ne $snap) {
         if (Test-EditableElement $snap.Element) { $snap.Mode = "uia_edit"; return $snap }
-        if (Test-CustomWeixinFocus $snap $expectedHwnd $fgPid) { $snap.Mode = "custom_window_focus"; return $snap }
         if (Test-WindowFocusFallback $snap $expectedHwnd $fgPid) { $snap.Mode = "window_focus"; return $snap }
       } elseif (Test-WindowProfileMatch $expectedHwnd $fgPid) {
         return @{ Element = $null; RuntimeId = ""; ProcessId = [int]$fgPid; NativeWindowHandle = $expectedHwnd; ControlType = "ControlType.Window"; Enabled = $true; Focusable = $false; Offscreen = $false; Mode = "window_focus" }
@@ -741,32 +673,6 @@ function Get-EditableFocus([long]$expectedHwnd, [uint32]$fgPid) {
     Start-Sleep -Milliseconds 150
   }
   return $null
-}
-
-# WeChat-only fallback for its custom Qt-drawn chat input. This NEVER grants
-# auto-submit: Weixin.exe is not in chatWindowMatchers, so kind is "" and the
-# caller gets submitted=false / not_chat_window. The caller uses clipboard paste
-# for this mode instead of SendInput Unicode text.
-function Test-CustomWeixinFocus($snap, [long]$expectedHwnd, [uint32]$fgPid) {
-  try {
-    if ($null -eq $snap) { return $false }
-    $cur = $snap.Element.Current
-    if (-not $cur.IsEnabled -or $cur.IsOffscreen -or -not $cur.HasKeyboardFocus) { return $false }
-    if ($cur.ControlType.ProgrammaticName -ne "ControlType.Window") { return $false }
-    if ($cur.NativeWindowHandle -ne $expectedHwnd) { return $false }
-    if ($cur.ProcessId -ne $fgPid) { return $false }
-    if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $expectedHwnd) { return $false }
-    $proc = Get-Process -Id $fgPid -ErrorAction Stop
-    if (($proc.ProcessName + ".exe") -ine "Weixin.exe") { return $false }
-    if ([XiaoyiDictationInjector]::WindowClass([IntPtr]$expectedHwnd) -ne "Qt51514QWindowIcon") { return $false }
-    if (-not [XiaoyiDictationInjector]::NativeWindowVisible([IntPtr]$expectedHwnd)) { return $false }
-    if (-not [XiaoyiDictationInjector]::NativeWindowEnabled([IntPtr]$expectedHwnd)) { return $false }
-    $wpid = [uint32]0
-    $tid = [XiaoyiDictationInjector]::GetWindowThreadProcessId([IntPtr]$expectedHwnd, [ref]$wpid)
-    if ($tid -eq 0 -or $wpid -ne $fgPid) { return $false }
-    if ([XiaoyiDictationInjector]::GetNativeFocusHwnd($tid).ToInt64() -ne $expectedHwnd) { return $false }
-    return $true
-  } catch { return $false }
 }
 
 # 通用"整窗焦点"兜底：给 UIA 读不到内部控件的 Chromium 壳应用（如 WorkBuddy）。
@@ -786,83 +692,6 @@ function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
     # 整窗焦点兜底：UIA 焦点元素是 Window / Document / 拿不到，都不看；
     # 只看"前台窗口是否属于显式声明 focusFallback=window 的 profile"。
     return (Test-WindowProfileMatch $expectedHwnd $fgPid)
-  } catch { return $false }
-}
-
-$script:InjectorVer = "2026-12-27c"
-$script:SyncLock = $null
-# 失败瞬间的只读诊断（判断"可编辑焦点"每一步的结果），随 TARGET_NOT_EDITABLE 一并回传。
-function Get-FocusDiagnostics([long]$expectedHwnd, [uint32]$fgPid) {
-  try {
-    $snap = Get-FocusSnapshot
-    $pr = Resolve-Profile $expectedHwnd $fgPid
-    $snapNull = ($null -eq $snap)
-    $ct = ""; $nwh = [long]0; $fpid = [int]0; $hf = $false; $en = $false; $off = $false
-    $editable = $false; $weixin = $false; $winFb = $false; $hasFn = $false
-    if (-not $snapNull) {
-      $cur = $snap.Element.Current
-      $ct = [string]$snap.ControlType
-      $nwh = [long]$snap.NativeWindowHandle
-      $fpid = [int]$snap.ProcessId
-      $hf = [bool]$cur.HasKeyboardFocus
-      $en = [bool]$cur.IsEnabled
-      $off = [bool]$cur.IsOffscreen
-      $editable = [bool](Test-EditableElement $snap.Element)
-      $weixin = [bool](Test-CustomWeixinFocus $snap $expectedHwnd $fgPid)
-      $hasFn = [bool](Get-Command Test-WindowFocusFallback -ErrorAction SilentlyContinue)
-      if ($hasFn) { $winFb = [bool](Test-WindowFocusFallback $snap $expectedHwnd $fgPid) }
-    }
-    $profId = ""
-    $fb = ""
-    if ($null -ne $pr) {
-      $profId = [string]$pr.id
-      try { $fb = [string]$pr.focusFallback } catch { $fb = "" }
-    }
-    $d = [ordered]@{
-      ver = $script:InjectorVer
-      fg = [long][XiaoyiDictationInjector]::GetForegroundWindow().ToInt64()
-      want = $expectedHwnd
-      fgPid = [int]$fgPid
-      snapNull = $snapNull
-      ct = $ct
-      nwh = $nwh
-      pid = $fpid
-      focus = $hf
-      enabled = $en
-      offscreen = $off
-      editable = $editable
-      weixin = $weixin
-      hasFallbackFn = $hasFn
-      windowFallback = $winFb
-      profileMatch = [bool](Test-WindowProfileMatch $expectedHwnd $fgPid)
-      profile = $profId
-      focusFallback = $fb
-    }
-    return ($d | ConvertTo-Json -Compress)
-  } catch { return "DIAG_ERR" }
-}
-
-function Test-SameFocusedIdentity($snap, [long]$expectedHwnd, [uint32]$fgPid) {
-  if ($null -eq $snap) { return $false }
-  try {
-    if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $expectedHwnd) { return $false }
-    $wpid = [uint32]0
-    [void][XiaoyiDictationInjector]::GetWindowThreadProcessId([IntPtr]$expectedHwnd, [ref]$wpid)
-    if ($wpid -ne $fgPid) { return $false }
-    if ($snap.ContainsKey("Mode") -and $snap.Mode -eq "window_focus") {
-      return (Test-WindowProfileMatch $expectedHwnd $fgPid)
-    }
-    $now = Get-FocusSnapshot
-    if ($null -eq $now) { return $false }
-    if ($now.RuntimeId -ne $snap.RuntimeId) { return $false }
-    if ($now.ProcessId -ne $snap.ProcessId) { return $false }
-    if ($now.NativeWindowHandle -ne $snap.NativeWindowHandle) { return $false }
-    if ($snap.ContainsKey("Mode") -and $snap.Mode -eq "custom_window_focus") {
-      if (-not (Test-CustomWeixinFocus $now $expectedHwnd $fgPid)) { return $false }
-      return $true
-    }
-    if (-not (Test-EditableElement $now.Element)) { return $false }
-    return $true
   } catch { return $false }
 }
 
@@ -1251,27 +1080,20 @@ while ($true) {
       [void][XiaoyiDictationInjector]::GetWindowThreadProcessId($h, [ref]$fgPid)
       $focusBefore = Get-EditableFocus $h.ToInt64() $fgPid
       if ($null -eq $focusBefore) {
-        $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0" + $tabChar + (Get-FocusDiagnostics $h.ToInt64() $fgPid)
+        $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0"
       } else {
         $kind = ""
         $profileSend = $false
-        $writeMode = "sendinput"
         $hasNewline = ($text.IndexOf([char]10) -ge 0 -or $text.IndexOf([char]13) -ge 0)
         $pr = Resolve-Profile $h.ToInt64() $fgPid
-        if ($null -ne $pr) { $kind = [string]$pr.id; $profileSend = ($pr.send -eq $true); if ($pr.writeMode) { $writeMode = [string]$pr.writeMode } }
+        if ($null -ne $pr) { $kind = [string]$pr.id; $profileSend = ($pr.send -eq $true) }
         elseif (Test-FocusGuardedWindow $h.ToInt64() $fgPid) { $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0" }
         if ($res -ne "") {
         } elseif ($autoSubmit -and $profileSend -and $hasNewline) {
           # Never write partially: a plain Enter inside chat text would submit early/multiple times.
           $res = "ERR" + $tabChar + "CHAT_MULTILINE_REFUSED" + $tabChar + "0"
         } else {
-          $isCustomWeixin = ($focusBefore.ContainsKey("Mode") -and $focusBefore.Mode -eq "custom_window_focus")
-          if ($isCustomWeixin) {
-            if ($kind -ne "wechat" -or $writeMode -ne "clipboard-paste") { $res = "ERR" + $tabChar + "TARGET_NOT_EDITABLE" + $tabChar + "0" }
-            else { $res = [XiaoyiDictationInjector]::PasteExactWeixin($text, $h.ToInt64()) }
-          } else {
-            $res = [XiaoyiDictationInjector]::Send($text, $h.ToInt64())
-          }
+          $res = [XiaoyiDictationInjector]::Send($text, $h.ToInt64())
           if ($autoSubmit -and $res.StartsWith("OK" + $tabChar)) {
             if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $h.ToInt64()) {
               $submitReason = "focus_changed"

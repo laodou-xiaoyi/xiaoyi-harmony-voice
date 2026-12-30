@@ -21,13 +21,12 @@ import { watchUiaReply, doubaoFocusedSnapshotOk } from "./reply_engine.js"
 import { findNewDoubaoComposerImages, findNewDoubaoComposerFile } from "./doubao_reply_extract.js"
 import { findNewImages, findNewFileCards } from "./attachment_verify.js"
 import { isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
-import { askCodebuddy, resolveCodebuddyEntry, DEFAULT_SYSTEM_PROMPT } from "./codebuddy_backend.js"
 import { resolveWorkbuddyProjectsRoot, snapshotWorkbuddySessions, watchWorkbuddyReply } from "./workbuddy_desktop.js"
 import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.4.0"
+const BRIDGE_VERSION = "0.5.0"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -133,6 +132,30 @@ function readBody(req) {
 }
 
 // 常量时间比较，避免按长度/前缀猜 token。
+async function readJsonObject(req, res, allowEmpty = false) {
+  let raw
+  try {
+    raw = await readBody(req)
+  } catch (error) {
+    const tooLarge = error && error.message === "body too large"
+    sendJson(res, tooLarge ? 413 : 400, { ok: false, state: "error", code: tooLarge ? "body_too_large" : "bad_request", error: tooLarge ? "请求过大" : "请求不是合法的 JSON" })
+    return null
+  }
+  if (!raw.trim()) {
+    if (allowEmpty) return {}
+    sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "请求体不能为空" })
+    return null
+  }
+  try {
+    const value = JSON.parse(raw)
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not_object")
+    return value
+  } catch {
+    sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "请求不是合法的 JSON" })
+    return null
+  }
+}
+
 function tokenMatches(supplied, expected) {
   if (!expected) return false
   const a = Buffer.from(String(supplied), "utf8")
@@ -143,12 +166,6 @@ function tokenMatches(supplied, expected) {
 
 function sha256Buffer(value) {
   return crypto.createHash("sha256").update(value).digest("hex")
-}
-
-function jobView(job) {
-  if (job.state === "done") return { state: "done", reply: cleanReplyForDisplay(job.reply), reason: job.reason ?? null }
-  if (job.state === "error") return { state: "error", error: job.error || "处理失败" }
-  return { state: job.partial ? "partial" : "pending", text: cleanReplyForDisplay(job.partial || "") }
 }
 
 // 只要前台是注册表识别到的 AI/聊天窗口，就走原对话流程；
@@ -187,7 +204,6 @@ export function apply(ctx, config) {
   const host = String(cfg.host ?? "127.0.0.1")
   const token = String(cfg.token ?? process.env.XIAOYI_VOICE_TOKEN ?? "")
   const configuredSession = String(cfg.sessionId ?? "")
-  const debugEnabled = cfg.debug === true
   const tlsCert = cfg.tlsCert ? String(cfg.tlsCert) : ""
   const tlsKey = cfg.tlsKey ? String(cfg.tlsKey) : ""
   if (!!tlsCert !== !!tlsKey) throw new Error("xiaoyi-voice-bridge: tlsCert and tlsKey must be configured together")
@@ -204,15 +220,43 @@ export function apply(ctx, config) {
   })
   if (!standalone && !configuredSession) throw new Error("xiaoyi-voice-bridge: config.sessionId is required")
   if (!token) throw new Error("xiaoyi-voice-bridge: config.token is required")
-  const codebuddyConfig = {
-    entry: resolveCodebuddyEntry({
-      codebuddyEntry: cfg.codebuddyEntry,
-    }),
-    model: String(cfg.codebuddyModel ?? cfg.aiModel ?? "deepseek-v4.1-flash"),
-    effort: String(cfg.codebuddyEffort ?? "minimal"),
-    cwd: String(cfg.codebuddyCwd ?? process.cwd()),
-    systemPrompt: String(cfg.codebuddySystemPrompt ?? DEFAULT_SYSTEM_PROMPT),
+  const allowedVoicePaths = new Set([
+    "/voice/health", "/voice/targets", "/voice/live/start", "/voice/live/update", "/voice/live/end",
+    "/voice/text", "/voice/dictate", "/voice/dictate/reply", "/voice/image", "/voice/file",
+  ])
+  const requestMetrics = { requests: 0, errors: 0, totalMs: 0, maxMs: 0, modelCalls: 0, samples: [] }
+  const metricsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "logs")
+  const metricsLog = path.join(metricsDir, "metrics-" + port + ".jsonl")
+  try { fs.mkdirSync(metricsDir, { recursive: true }) } catch {}
+  function recordRequestMetric(method, route, status, durationMs) {
+    requestMetrics.requests++
+    if (status >= 400 || status < 200) requestMetrics.errors++
+    requestMetrics.totalMs += durationMs
+    requestMetrics.maxMs = Math.max(requestMetrics.maxMs, durationMs)
+    requestMetrics.samples.push(durationMs)
+    if (requestMetrics.samples.length > 500) requestMetrics.samples.shift()
+    const modelCall = method === "POST" && ["/voice/image", "/voice/file"].includes(route) && status >= 200 && status < 300
+    if (modelCall) requestMetrics.modelCalls++
+    try {
+      fs.appendFileSync(metricsLog, JSON.stringify({ at: new Date().toISOString(), route, method, status, durationMs, modelCall }) + "\n")
+    } catch {}
   }
+  function metricsView() {
+    const ordered = [...requestMetrics.samples].sort((a, b) => a - b)
+    const p95 = ordered.length ? ordered[Math.min(ordered.length - 1, Math.floor((ordered.length - 1) * 0.95))] : 0
+    return {
+      requests: requestMetrics.requests,
+      errors: requestMetrics.errors,
+      errorRatePercent: requestMetrics.requests ? +(requestMetrics.errors * 100 / requestMetrics.requests).toFixed(2) : 0,
+      avgMs: requestMetrics.requests ? +(requestMetrics.totalMs / requestMetrics.requests).toFixed(2) : 0,
+      p95Ms: +p95.toFixed(2),
+      maxMs: requestMetrics.maxMs,
+      modelCalls: requestMetrics.modelCalls,
+      directPaidApiCostUsd: 0,
+      costNote: "Desktop AI apps bill separately; the bridge makes no metered API call directly.",
+    }
+  }
+
   const selectionStorageDir = String(cfg.localStorageDir ?? process.env.XIAOYI_DSH_LOCAL_STORAGE_DIR ?? path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "@deepseek-ai", "dsh-desktop", "Local Storage", "leveldb"))
   let targetSession = configuredSession
   let selectionSource = "config"
@@ -276,31 +320,6 @@ export function apply(ctx, config) {
     return { profile, kind, hwnd, exe, title, className }
   }
 
-  // 失败瞬间抓现场（只读、内存保存，不含输入内容）：用于给新 AI 软件做适配诊断。
-  function captureFailDebug(code, detail) {
-    void (async () => {
-      try {
-        let snap = null
-        try { snap = await uia.snapshot({ hwnd: 0 }) } catch (err) { snap = null }
-        const fg = await foregroundTarget().catch(() => null)
-        const els = snap && Array.isArray(snap.elements) ? snap.elements : []
-        lastFailDebug = {
-          at: Date.now(),
-          code: String(code || ""),
-          injectorDetail: detail ? String(detail).slice(0, 2000) : null,
-          foreground: fg ? { hwnd: fg.hwnd, exe: fg.exe, title: fg.title, className: fg.className, profile: fg.profile ? fg.profile.id : null } : null,
-          snapshotOk: !!(snap && snap.ok === true),
-          snapshotError: snap && snap.error ? snap.error : null,
-          elementCount: els.length,
-          focused: snap && snap.focused ? snap.focused : null,
-          edits: snap && Array.isArray(snap.edits) ? snap.edits.slice(0, 10) : [],
-          namedElements: els.filter(e => e && e.name && String(e.name).trim()).slice(0, 30)
-            .map(e => ({ t: String(e.type || "").replace("ControlType.", ""), n: String(e.name).slice(0, 40), off: e.off === true, rid: String(e.rid || "").slice(0, 24) })),
-        }
-      } catch (err) {}
-    })()
-  }
-
   async function requestDshPlugin(method, pathname, payload, timeoutMs = 12000) {
     if (!dshDesktopProxyEnabled) {
       return { status: 503, body: { ok: false, state: "error", code: "DSH_DESKTOP_UNAVAILABLE", error: "DSH 桌面桥还没配置，不能用后台 CLI 代替。" } }
@@ -328,6 +347,25 @@ export function apply(ctx, config) {
     }
   }
 
+  async function decideVoiceTarget(payload) {
+    const target = await foregroundTarget()
+    if (payload.requireAiTarget === true && !isConfirmedAiTarget(target.profile)) {
+      return {
+        kind: "reject",
+        target,
+        status: 422,
+        body: {
+          ok: false,
+          state: "error",
+          code: "AI_TARGET_NOT_FOUND",
+          error: "没检测到可用的 AI 对话窗口。请先把电脑切到 ChatGPT、DeepSeek、豆包或 WorkBuddy 的聊天输入框；普通文档请改用手机上的“实时听写”按钮。",
+        },
+      }
+    }
+    if (standalone && target.profile && target.profile.id === "dsh") return { kind: "dsh-proxy", target }
+    return { kind: "desktop", target }
+  }
+
   const jobs = new Map()
   const order = []
   const httpDedupe = new Map()
@@ -346,7 +384,6 @@ export function apply(ctx, config) {
   const uiaActiveJobs = new Map()
   let replyRelayClosed = false
   // 上一次"没检测到可编辑文本框"等失败瞬间的现场快照（只读诊断用，不含输入内容）
-  let lastFailDebug = null
   const replySleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
   function pruneHttpDedupe() {
@@ -637,64 +674,6 @@ export function apply(ctx, config) {
     }
     if (job.partial) base.partial = cleanReplyForDisplay(job.partial)
     return { ...base, state: "waiting" }
-  }
-
-  // ---- CodeBuddy / WorkBuddy CLI 通道：不依赖桌面 UIA，也不依赖 DSH 宿主 ----
-  const cliActiveJobs = new Map()
-  function cliModelFor(profile) {
-    if (profile && profile.id === "dsh" && cfg.deepseekModel) return String(cfg.deepseekModel)
-    if (profile && profile.cliModel) return String(profile.cliModel)
-    return codebuddyConfig.model
-  }
-  function codebuddyStatus() {
-    try {
-      return !!(codebuddyConfig.entry && fs.existsSync(codebuddyConfig.entry))
-    } catch { return false }
-  }
-  function startCodebuddyJob(profile, text, requestId) {
-    const prev = cliActiveJobs.get(profile.id)
-    if (prev && prev.state === "pending") {
-      return { status: 409, body: { ok: false, state: "error", code: "dictation_busy", error: profile.name + " 上一条还在回答，请等它结束再说。" } }
-    }
-    const model = cliModelFor(profile)
-    const job = {
-      requestId,
-      target: profile.id,
-      targetName: profile.name,
-      state: "pending",
-      partial: "",
-      reply: "",
-      error: "",
-      timeout: false,
-      startedAt: Date.now(),
-      watchStartedAt: Date.now(),
-      model,
-    }
-    rememberDictationReply(job)
-    cliActiveJobs.set(profile.id, job)
-    askCodebuddy(text, {
-      entry: codebuddyConfig.entry,
-      model,
-      effort: codebuddyConfig.effort,
-      cwd: codebuddyConfig.cwd,
-      systemPrompt: codebuddyConfig.systemPrompt,
-      timeoutMs: DICT_REPLY_TIMEOUT_MS,
-    }).then((result) => {
-      if (job.state !== "pending") return
-      job.state = "done"
-      job.reply = result.reply
-      job.reason = profile.id + "_codebuddy_" + model
-      job.finishedAt = Date.now()
-      job.timing = { doneMs: Date.now() - job.startedAt, model }
-      console.log("[xiaoyi-voice-bridge] codebuddy reply done requestId=" + requestId + " target=" + profile.id + " model=" + model + " chars=" + result.reply.length + " ms=" + job.timing.doneMs)
-    }).catch((error) => {
-      if (job.state !== "pending") return
-      failDictReply(job, profile.name + "回复失败：" + (error && error.message ? error.message : String(error)), false)
-      console.log("[xiaoyi-voice-bridge] codebuddy reply failed requestId=" + requestId + " target=" + profile.id + " code=" + (job.state === "error" ? "error" : "unknown"))
-    }).finally(() => {
-      if (cliActiveJobs.get(profile.id) === job) cliActiveJobs.delete(profile.id)
-    })
-    return { status: 200, job }
   }
 
   function remember(job) {
@@ -1064,6 +1043,12 @@ export function apply(ctx, config) {
     const requestHandler = async (req, res) => {
       try {
         const url = new URL(req.url ?? "/", "http://127.0.0.1:" + port)
+        if (url.pathname.startsWith("/voice/") && !allowedVoicePaths.has(url.pathname)) {
+          sendJson(res, 404, { ok: false, state: "error", code: "ROUTE_NOT_ALLOWED", error: "not found" })
+          return
+        }
+        const requestStartedAt = Date.now()
+        res.on("finish", () => recordRequestMetric(req.method || "", url.pathname, res.statusCode, Date.now() - requestStartedAt))
         if (url.pathname.startsWith("/voice/") && url.pathname !== "/voice/health") {
           const supplied = String(req.headers["x-xiaoyi-token"] || "")
           if (!tokenMatches(supplied, token)) {
@@ -1079,14 +1064,12 @@ export function apply(ctx, config) {
             version: BRIDGE_VERSION,
             streamingVersion: 3,
             standalone,
-            codebuddyAvailable: codebuddyStatus(),
-            model: codebuddyConfig.model,
             active: !!active,
             activeState: active ? active.state : null,
             liveStats,
             profiles: reg().profiles.length,
-            debug: debugEnabled,
             runningDshTurns: [...runningDshTurns.values()].reduce((n, set) => n + set.size, 0),
+            metrics: metricsView(),
           })
           return
         }
@@ -1129,30 +1112,9 @@ export function apply(ctx, config) {
           })
           return
         }
-        if (req.method === "GET" && url.pathname === "/voice/target") {
-          const t = await foregroundTarget()
-          sendJson(res, 200, {
-            ok: true,
-            target: t.profile ? t.profile.id : "unknown",
-            name: t.profile ? t.profile.name : null,
-            verified: t.profile ? t.profile.verified : null,
-            hwnd: t.hwnd,
-            exe: t.exe,
-            title: t.title,
-            className: t.className,
-          })
-          return
-        }
         if (req.method === "POST" && url.pathname === "/voice/live/start") {
-          let payload = {}
-          try {
-            const raw = await readBody(req)
-            if (raw.trim()) payload = JSON.parse(raw)
-          } catch (error) {
-            const tooLarge = error && error.message === "body too large"
-            sendJson(res, tooLarge ? 413 : 400, { ok: false, state: "error", code: tooLarge ? "body_too_large" : "bad_request", error: tooLarge ? "请求过大" : "请求不是合法的 JSON" })
-            return
-          }
+          const payload = await readJsonObject(req, res, true)
+          if (!payload) return
           const t = await foregroundTarget()
           // 主按钮默认不进入听写；必须由手机端明确点击“实时听写”。
           // AI 对话窗口和检测结果不明确时都保持原对话流程，绝不静默写入普通输入框。
@@ -1188,11 +1150,8 @@ export function apply(ctx, config) {
           return
         }
         if (req.method === "POST" && url.pathname === "/voice/live/update") {
-          let payload
-          try { payload = JSON.parse(await readBody(req)) } catch (error) {
-            sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "请求不是合法的 JSON" })
-            return
-          }
+          const payload = await readJsonObject(req, res)
+          if (!payload) return
           const sessionId = payload && typeof payload.sessionId === "string" ? payload.sessionId : ""
           const text = payload && typeof payload.text === "string" ? payload.text : ""
           if (!liveDictation || liveDictation.sessionId !== sessionId) {
@@ -1217,8 +1176,8 @@ export function apply(ctx, config) {
           return
         }
         if (req.method === "POST" && url.pathname === "/voice/live/end") {
-          let payload = {}
-          try { const raw = await readBody(req); if (raw.trim()) payload = JSON.parse(raw) } catch {}
+          const payload = await readJsonObject(req, res, true)
+          if (!payload) return
           const sessionId = payload && typeof payload.sessionId === "string" ? payload.sessionId : ""
           let chars = 0
           if (liveDictation && liveDictation.sessionId === sessionId) chars = liveDictation.lastChars || 0
@@ -1227,51 +1186,9 @@ export function apply(ctx, config) {
           sendJson(res, 200, { ok: true, state: "ended", chars })
           return
         }
-        if (req.method === "GET" && url.pathname === "/voice/debug") {
-          if (!debugEnabled) { sendJson(res, 404, { state: "error", error: "debug disabled" }); return }
-          if (url.searchParams.get("last") === "1") {
-            sendJson(res, 200, lastFailDebug || { ok: false, error: "还没有捕获到失败现场：先用手机触发一次“没检测到可编辑文本框”，再来取。" })
-            return
-          }
-          // 只读诊断：当前前台窗口（或 ?hwnd=N 指定的窗口）+ UIA 元素细节（不含输入框内容），用于给新 AI 软件做适配。
-          const wantHwnd = Number(url.searchParams.get("hwnd") || 0) || 0
-          let t = { profile: null, hwnd: 0, exe: "", title: "", className: "" }
-          let snap = null
-          if (wantHwnd > 0) {
-            try {
-              const wins = await uia.windows()
-              const w = wins.find(x => x && Number(x.hwnd) === wantHwnd)
-              if (w) t = { profile: reg().byId.get((matchWindow(reg(), w) || {}).id || "") || null, hwnd: w.hwnd, exe: String(w.exe ?? ""), title: String(w.title ?? ""), className: String(w.class ?? "") }
-              else t.hwnd = wantHwnd
-            } catch {}
-            try { snap = await uia.snapshot({ hwnd: wantHwnd }) } catch (err) { snap = null }
-          } else {
-            t = await foregroundTarget()
-            try { snap = await uia.snapshot({ hwnd: t.hwnd || 0 }) } catch (err) { snap = null }
-          }
-          const els = snap && Array.isArray(snap.elements) ? snap.elements : []
-          sendJson(res, 200, {
-            ok: true,
-            foreground: { hwnd: t.hwnd, exe: t.exe, title: t.title, className: t.className, profile: t.profile ? t.profile.id : null },
-            snapshotOk: !!(snap && snap.ok === true),
-            snapshotError: snap && snap.error ? snap.error : null,
-            elementCount: els.length,
-            focused: snap && snap.focused ? snap.focused : null,
-            edits: snap && Array.isArray(snap.edits) ? snap.edits.slice(0, 8) : [],
-            namedElements: els.filter(e => e && e.name && String(e.name).trim()).slice(0, 30)
-              .map(e => ({ t: String(e.type || "").replace("ControlType.", ""), n: String(e.name).slice(0, 40), off: e.off === true, rid: String(e.rid || "").slice(0, 24) })),
-          })
-          return
-        }
         if (req.method === "POST" && url.pathname === "/voice/text") {
-          let payload
-          try {
-            payload = JSON.parse(await readBody(req))
-          } catch (error) {
-            if (error && error.message === "body too large") sendJson(res, 413, { state: "error", error: "请求过大" })
-            else sendJson(res, 400, { state: "error", error: "请求不是合法的 JSON" })
-            return
-          }
+          const payload = await readJsonObject(req, res)
+          if (!payload) return
           const text = typeof payload.text === "string" ? payload.text.trim() : ""
           if (!text) { sendJson(res, 400, { state: "error", error: "text 不能为空" }); return }
           const requestId = (typeof payload.requestId === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(payload.requestId)) ? payload.requestId : crypto.randomUUID()
@@ -1280,12 +1197,7 @@ export function apply(ctx, config) {
           if (dedupe && dedupe.conflict) { sendJson(res, 409, { state: "error", error: "这个 requestId 已经用于另一段文字，请换一句再说。" }); return }
           if (dedupe) { sendJson(res, dedupe.status, dedupe.body); return }
           if (standalone) {
-            const profile = { id: "deepseek", name: "DeepSeek", channel: "codebuddy-cli" }
-            const started = startCodebuddyJob(profile, text, requestId)
-            if (started.status !== 200) { sendJson(res, started.status, started.body); return }
-            const acceptedBody = { ok: true, state: "pending", requestId, target: profile.id, targetName: profile.name, targetVerified: true, model: started.job.model }
-            rememberHttpDedupe(dedupeKey, sha256Buffer(text), 200, acceptedBody)
-            sendJson(res, 200, acceptedBody)
+            sendJson(res, 404, { ok: false, state: "error", error: "此接口只由 DSH 桌面插件提供。" })
             return
           }
           if (active) {
@@ -1306,6 +1218,7 @@ export function apply(ctx, config) {
           active = job
           armDshJobTimeout(job)
           try {
+            requestMetrics.modelCalls++
             await ctx.sessionController.prompt({
               requestId,
               sessionId,
@@ -1330,31 +1243,21 @@ export function apply(ctx, config) {
           return
         }
         if (req.method === "POST" && url.pathname === "/voice/dictate") {
-          let payload
-          try {
-            payload = JSON.parse(await readBody(req))
-          } catch (error) {
-            if (error && error.message === "body too large") sendJson(res, 413, { ok: false, state: "error", code: "body_too_large", error: "请求过大" })
-            else sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "请求不是合法的 JSON" })
-            return
-          }
+          const payload = await readJsonObject(req, res)
+          if (!payload) return
           // 先看后发：发送前先解析前台目标；需要基线的策略（qoder/baseline-diff）先取基线。
           let targetProfile = null
           let baseline = null
           let workbuddyBaseline = null
           if (payload && payload.autoSubmit === true) {
-            const t = await foregroundTarget()
+            const decision = await decideVoiceTarget(payload)
+            const t = decision.target
             targetProfile = t.profile
-            if (payload.requireAiTarget === true && !isConfirmedAiTarget(targetProfile)) {
-              sendJson(res, 422, {
-                ok: false,
-                state: "error",
-                code: "AI_TARGET_NOT_FOUND",
-                error: "没检测到可用的 AI 对话窗口。请先把电脑切到 ChatGPT、DeepSeek、豆包或 WorkBuddy 的聊天输入框；普通文档请改用手机上的“实时听写”按钮。",
-              })
+            if (decision.kind === "reject") {
+              sendJson(res, decision.status, decision.body)
               return
             }
-            if (standalone && targetProfile && targetProfile.id === "dsh") {
+            if (decision.kind === "dsh-proxy") {
               const forwarded = await requestDshPlugin("POST", "/voice/text", {
                 text: payload.text,
                 requestId: payload.requestId,
@@ -1363,40 +1266,10 @@ export function apply(ctx, config) {
                 ? { ...forwarded.body, submitted: true, target: "dsh", targetName: "DSH / DeepSeek", targetVerified: true }
                 : forwarded.body
               if (forwarded.status >= 200 && forwarded.status < 300) {
+                requestMetrics.modelCalls++
                 console.log("[xiaoyi-voice-bridge] proxied DSH desktop prompt requestId=" + String(payload.requestId || ""))
               }
               sendJson(res, forwarded.status, forwardedBody)
-              return
-            }
-            const useCliBackend = !!(targetProfile && targetProfile.channel === "codebuddy-cli")
-            if (useCliBackend) {
-              const text = typeof payload.text === "string" ? payload.text.trim() : ""
-              if (!text) { sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "没有可发送的文字。" }); return }
-              if (text.length > 2000) { sendJson(res, 400, { ok: false, state: "error", code: "bad_request", error: "这段有 " + text.length + " 字，最多 2000 字，请分句发送。" }); return }
-              const requestId = (typeof payload.requestId === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(payload.requestId)) ? payload.requestId : crypto.randomUUID()
-              const fingerprint = sha256Buffer(text)
-              const dedupeKey = "cli:" + requestId
-              const dedupe = getHttpDedupe(dedupeKey, fingerprint)
-              if (dedupe && dedupe.conflict) { sendJson(res, 409, { ok: false, state: "error", code: "request_conflict", error: "这个 requestId 已经用于另一段文字。" }); return }
-              if (dedupe && dedupe.body) { sendJson(res, dedupe.status, dedupe.body); return }
-              const started = startCodebuddyJob(targetProfile, text, requestId)
-              if (started.status !== 200) { sendJson(res, started.status, started.body); return }
-              const acceptedBody = {
-                ok: true,
-                state: "submitted",
-                requestId,
-                chars: text.length,
-                newlines: 0,
-                ms: 0,
-                submitted: true,
-                submitReason: phoneSubmitReason(targetProfile),
-                target: targetProfile.id,
-                targetName: targetProfile.name,
-                targetVerified: true,
-                model: started.job.model,
-              }
-              rememberHttpDedupe(dedupeKey, fingerprint, 200, acceptedBody)
-              sendJson(res, 200, acceptedBody)
               return
             }
             // DSH 插件模式：前台是 DSH 时，直接把语音文字送进当前 DSH 会话，
@@ -1430,6 +1303,7 @@ export function apply(ctx, config) {
               active = job
               armDshJobTimeout(job)
               try {
+                requestMetrics.modelCalls++
                 await ctx.sessionController.prompt({
                   requestId,
                   sessionId,
@@ -1492,12 +1366,10 @@ export function apply(ctx, config) {
           try { outcome = await dictation.dictation(payload) } catch (error) { cancelDshExpectation(armedDsh); throw error }
           const body = outcome.body || {}
           const success = outcome.status >= 200 && outcome.status < 300 && body.ok === true && body.submitted === true
+          if (success) requestMetrics.modelCalls++
           // 注入器返回的 submitReason 现在是 profile id（或 not_chat_window / focus_changed 等）。
           const rawReason = typeof body.submitReason === "string" ? body.submitReason : ""
           const profile = reg().byId.get(rawReason) || null
-          // 失败瞬间抓现场（没检测到可编辑框/没前台等），供 /voice/debug?last=1 取回做适配诊断
-          const failCode = (outcome.status >= 400 && body && typeof body.code === "string") ? body.code : ""
-          if (failCode === "TARGET_NOT_EDITABLE" || failCode === "NO_FOREGROUND" || failCode === "SELF_FOREGROUND") captureFailDebug(failCode, body && body.detail ? body.detail : null)
           if (armedDsh) {
             if (success && profile && profile.id === "dsh") beginDshTimeout(armedDsh)
             else cancelDshExpectation(armedDsh)
@@ -1746,13 +1618,6 @@ export function apply(ctx, config) {
           } catch (error) { console.error("[xiaoyi-voice-bridge] file save failed", error); sendJson(res, 500, { state: "error", error: "保存文件失败" }) }
           return
         }
-        if (req.method === "GET" && url.pathname === "/voice/reply") {
-          const requestId = url.searchParams.get("requestId") || ""
-          const job = jobs.get(requestId) || dictationReplyJobs.get(requestId)
-          if (!job) { sendJson(res, 404, { state: "error", error: "unknown requestId" }); return }
-          sendJson(res, 200, jobView(job))
-          return
-        }
         sendJson(res, 404, { state: "error", error: "not found" })
       } catch (error) {
         console.error("[xiaoyi-voice-bridge] http error", error)
@@ -1760,6 +1625,8 @@ export function apply(ctx, config) {
       }
     }
     const server = tlsOptions ? https.createServer(tlsOptions, requestHandler) : http.createServer(requestHandler)
+    server.requestTimeout = 60000
+    server.headersTimeout = 10000
     server.on("error", (error) => console.error("[xiaoyi-voice-bridge] server error", error))
     server.listen(port, host, () => {
       console.log("[xiaoyi-voice-bridge] listening on " + (tlsOptions ? "https://" : "http://") + host + ":" + port + " — follows current foreground target（注册表 " + reg().profiles.length + " 个 AI 应用）")

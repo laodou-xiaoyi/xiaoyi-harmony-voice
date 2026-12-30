@@ -32,8 +32,10 @@ $extractDir = Join-Path $vendorDir "VBCABLE_Driver_Pack46"
 $setup = Join-Path $extractDir "VBCABLE_Setup_x64.exe"
 $expectedHash = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90"
 
-if (-not (Test-Path -LiteralPath $zip)) {
-  & (Join-Path $PSScriptRoot "download_vbcable.ps1") -OutputPath $zip
+if (-not (Test-Path -LiteralPath $zip) -or (Get-Item -LiteralPath $zip).Length -ne 1324680) {
+  New-Item -ItemType Directory -Force -Path $vendorDir | Out-Null
+  & curl.exe -L --fail --silent --show-error --connect-timeout 15 --max-time 240 --output $zip "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
+  if ($LASTEXITCODE -ne 0) { throw "VB-CABLE download failed." }
 }
 $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
 if ($actualHash -ne $expectedHash) {

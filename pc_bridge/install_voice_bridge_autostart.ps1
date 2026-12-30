@@ -8,11 +8,11 @@ $ErrorActionPreference = "Stop"
 if ($DelaySeconds -lt 0) { throw "DelaySeconds must be zero or greater." }
 
 $root = $PSScriptRoot
-$launcher = Join-Path $root "autostart_all.ps1"
+$launcher = Join-Path $root "control.ps1"
 if (-not (Test-Path -LiteralPath $launcher)) { throw "Autostart launcher missing: $launcher" }
 
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$argument = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`""
+$argument = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`" -Action start -Autostart -Device auto"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $argument
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 if ($DelaySeconds -gt 0) { $trigger.Delay = "PT${DelaySeconds}S" }

@@ -1,9 +1,9 @@
 {
   "name": "@local/xiaoyi-voice-bridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Local HTTP bridge between the Xiaoyi Android voice app on the P30 and any AI client or editable text box on Windows.",
+  "description": "Local WiFi HTTPS/USB voice bridge between the Xiaoyi phone app and desktop AI targets on Windows.",
   "author": "逸穹工作室（Elyrium）｜老豆、小逸",
   "exports": {
     ".": "./index.js",
@@ -15,7 +15,6 @@
   "files": [
     "index.js",
     "standalone.mjs",
-    "codebuddy_backend.js",
     "workbuddy_desktop.js",
     "reply_format.js",
     "bridge.config.example.json",
@@ -37,7 +36,7 @@
   ],
   "scripts": {
     "start": "node standalone.mjs",
-    "test": "node test-dictation.mjs && node test-live-dictation.mjs && node test-reply-format.mjs && node test-registry.mjs && node test-workbuddy-desktop.mjs && node test-reply-engine.mjs && node test-codebuddy-backend.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
+    "test": "node test-dictation.mjs && node test-live-dictation.mjs && node test-reply-format.mjs && node test-registry.mjs && node test-workbuddy-desktop.mjs && node test-reply-engine.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
   },
   "dependencies": {
     "classic-level": "^1.4.1"

@@ -1,4 +1,4 @@
-# 小逸语音桥 0.4.0
+# 小逸语音桥 0.5.0
 
 **逸穹工作室（Elyrium）｜作者：老豆、小逸**
 
@@ -41,11 +41,9 @@ Copy-Item bridge.config.example.json bridge.config.local.json
 node standalone.mjs
 ```
 
-也可以使用 `start_voice_bridge.ps1` 自动生成随机 token、后台启动并写日志。
+正式环境统一由 `pc_bridge\control.ps1 -Action start` 启动、停止和巡检；直接运行 `node standalone.mjs` 仅用于开发。
 
-WorkBuddy 桌面端默认直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复；不再默认转交 CLI。读取时只认本次发送后新增的真实用户消息，忽略 `<cb_summary>` 上下文摘要和早于本次监听的旧消息，避免串到别的会话或上一轮回复。独立 WiFi 桥的 DSH 前台请求配置 `dshPluginUrl`（本机为 `http://127.0.0.1:17890`）与 `dshPluginToken` 后，会转发到 DSH 桌面 `/voice/text`，回复通过同一桥回传；这条 DSH 路径不会退回后台 CLI。显式 DeepSeek 独立通道仍可使用 CodeBuddy CLI，默认入口：
-`%APPDATA%\npm\node_modules\@tencent-ai\codebuddy-code\bin\codebuddy`，
-也可在配置中用 `codebuddyEntry` 指定。
+WorkBuddy 桌面端直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复。独立 WiFi 桥的 DSH 前台请求配置 `dshPluginUrl`（本机为 `http://127.0.0.1:17890`）与 `dshPluginToken` 后，会转发到 DSH 桌面 `/voice/text`，回复通过同一桥回传。旧 CodeBuddy CLI 后台通道已整体删除。
 
 ## 作为 DSH 插件
 
@@ -57,6 +55,6 @@ WorkBuddy 桌面端默认直接操作当前 WorkBuddy 桌面窗口，并从 `%US
 npm.cmd test
 ```
 
-测试覆盖听写、注册表、回复引擎、CodeBuddy JSON 解析、ChatGPT 提取器、附件校验、注入器注册表、TLS 和 HTTP 行为。
+测试覆盖听写、注册表、回复引擎、ChatGPT 提取器、附件校验、注入器注册表、TLS、硬闸、指标和 HTTP 行为。
 
 TLS 测试默认跳过；设置 `XIAOYI_TEST_CERT` 与 `XIAOYI_TEST_KEY` 后执行真实 HTTPS 测试。

@@ -24,6 +24,9 @@ function emitAgent(frame) {
 }
 try {
   await waitUp()
+  let blocked = await fetch(`http://127.0.0.1:${PORT}/voice/debug`, { headers })
+  assert.equal(blocked.status, 404)
+  assert.equal((await blocked.json()).code, "ROUTE_NOT_ALLOWED")
   const first = { text: "幂等测试", requestId: "http-idem-0001" }
   let r = await postText(first); assert.equal(r.status, 200); assert.equal(promptCount, 1)
   assert.equal(prompts[0].content[0].text, "幂等测试", "/voice/text 必须原样送入 DSH，不加前缀和附加说明")
@@ -36,8 +39,6 @@ try {
   emit({ type: "turn/start", data: { turn: 1 } })
   emit({ type: "assistant/message", data: { turn: 1, message: { content: [{ type: "text", text: "测试回复" }] } } })
   emit({ type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } })
-  let reply = await (await fetch(`http://127.0.0.1:${PORT}/voice/reply?requestId=http-idem-0001`, { headers })).json()
-  assert.equal(reply.state, "done"); assert.equal(reply.reply, "测试回复")
   let legacyDone = await (await fetch(`http://127.0.0.1:${PORT}/voice/dictate/reply?requestId=http-idem-0001`, { headers })).json()
   assert.equal(legacyDone.state, "done"); assert.equal(legacyDone.reply, "测试回复")
   emit({ type: "turn/start", data: { turn: 2 } })
@@ -57,10 +58,14 @@ try {
   assert.equal(partialResp.partial, "部分回复")
   emit({ type: "assistant/message", data: { turn: 3, message: { content: [{ type: "text", text: "部分回复" }] } } })
   emit({ type: "turn/end", data: { turn: 3, reason: { kind: "completed" } } })
-  let partialDone = await (await fetch(`http://127.0.0.1:${PORT}/voice/reply?requestId=http-partial-0001`, { headers })).json()
-  assert.equal(partialDone.state, "done"); assert.equal(partialDone.reply, "部分回复")
   let health = await (await fetch(`http://127.0.0.1:${PORT}/voice/health`)).json()
   assert.equal(health.active, false); assert.equal(health.runningDshTurns, 0)
+  assert.ok(health.metrics.requests > 0)
+  assert.equal(health.metrics.modelCalls, 2)
+  assert.ok(health.metrics.avgMs >= 0)
+  assert.ok(health.metrics.p95Ms >= 0)
+  assert.ok(health.metrics.errorRatePercent > 0)
+  assert.equal(health.metrics.directPaidApiCostUsd, 0)
   console.log("HTTP_FEATURE_TESTS_PASS")
 } finally {
   for (const d of effects) { try { await d() } catch {} }

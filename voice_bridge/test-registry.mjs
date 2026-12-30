@@ -10,15 +10,16 @@ assert.equal(matchWindow(registry, { exe: "Qoder CN.exe", title: "Qoder CN", cla
 assert.equal(matchWindow(registry, { exe: "DoubaoWork.exe", title: "筛选A火视频 - 豆包工作", className: "Chrome_WidgetWin_1" }).id, "doubao")
 assert.equal(matchWindow(registry, { exe: "DeepSeek Harness.exe", title: "语音输入唤小逸 — DeepSeek Harness", className: "Chrome_WidgetWin_1" }).id, "dsh")
 assert.equal(matchWindow(registry, { exe: "yuanbao.exe", title: "元宝", className: "Tauri Window" }).id, "yuanbao")
-assert.equal(matchWindow(registry, { exe: "Weixin.exe", title: "任意联系人", className: "Qt51514QWindowIcon" }).id, "wechat")
-assert.equal(matchWindow(registry, { exe: "chrome.exe", title: "Kimi - 会推理解析，能深度思考的AI助手", className: "Chrome_WidgetWin_1" }).id, "web-kimi")
-assert.equal(matchWindow(registry, { exe: "msedge.exe", title: "DeepSeek - 对话", className: "Chrome_WidgetWin_1" }).id, "web-deepseek")
+assert.equal(registry.profiles.length, 6)
+assert.ok(registry.profiles.every(p => p.send === true && p.reply), "只保留可真正发送并取回复的主链目标")
+assert.equal(registry.byId.has("wechat"), false)
+assert.equal(registry.byId.has("web-kimi"), false)
 
 // 负例：标题撞名但 exe 不是浏览器 → 不匹配
 assert.equal(matchWindow(registry, { exe: "WINWORD.EXE", title: "Kimi 报告", className: "OpusApp" }), null)
 // 未注册窗口
 assert.equal(matchWindow(registry, { exe: "notepad.exe", title: "无标题 - 记事本", className: "Notepad" }), null)
-// 微信 titleAny 靠 exe+窗口类约束
+// 未注册或已删除的旧别名不能误命中
 assert.equal(matchWindow(registry, { exe: "Other.exe", title: "随便", className: "Qt51514QWindowIcon" }), null)
 assert.equal(matchWindow(registry, { exe: "Weixin.exe", title: "随便", className: "OtherClass" }), null)
 assert.equal(resolveWindowProfile(registry, "", { exe: "ChatGPT.exe", title: "ChatGPT", className: "Chrome_WidgetWin_1" }).id, "chatgpt-desktop")
@@ -29,13 +30,11 @@ const dsh = registry.byId.get("dsh")
 const doubao = registry.byId.get("doubao")
 const qoder = registry.byId.get("qoder")
 const yuanbao = registry.byId.get("yuanbao")
-const wechat = registry.byId.get("wechat")
 assert.equal(phoneSubmitReason(dsh), "chat_window_dsh")
 assert.equal(phoneSubmitReason(doubao), "chat_window_doubao")
-// Qoder：老 APK（f490）不认识 chat_window_qoder，映射成通用 DSH 信号 → 手机轮询 /voice/reply、显示中性 "AI："
+// Qoder：老 APK 不认识 chat_window_qoder，映射成通用 DSH 信号，由手机轮询 /voice/dictate/reply。
 assert.equal(phoneSubmitReason(qoder), "chat_window_dsh")
-assert.equal(phoneSubmitReason(yuanbao), "chat_window_dsh") // 老 APK 的通用通道：中性 "AI：" 标签 + /voice/reply
-assert.equal(phoneSubmitReason(wechat), "not_chat_window")   // 只写不发
+assert.equal(phoneSubmitReason(yuanbao), "chat_window_dsh") // 老 APK 的通用对话轮询通道
 assert.equal(phoneSubmitReason(null), "not_chat_window")
 
 // WorkBuddy（新旧两个 exe）：桌面窗口走 SendInput，回复从本地会话 JSONL 读取。
@@ -84,12 +83,5 @@ assert.equal(dsh.attachments.file, true)
 assert.equal(qoder.attachments.image, true)
 assert.equal(qoder.attachments.file, true)
 assert.equal(qoder.attachments.flow, "generic")
-assert.equal(registry.byId.get("web-kimi").attachments.image, false)
-assert.equal(registry.byId.get("web-kimi").attachments.file, false)
-assert.equal(registry.byId.get("web-kimi").send, false)
-assert.equal(registry.byId.get("web-kimi").requireChatFocus, true)
-assert.equal(wechat.attachments.image, false)
-assert.equal(wechat.send, false)
-assert.equal(wechat.reply, null)
 
 console.log("REGISTRY_TESTS_PASS", { profiles: registry.profiles.length })
