@@ -695,6 +695,22 @@ function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
   } catch { return $false }
 }
 
+function Get-ControlText($element) {
+  if ($null -eq $element) { return "" }
+  try {
+    $vp = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    if ($null -ne $vp) {
+      $value = [string]$vp.Current.Value
+      if ($null -ne $value) { return $value }
+    }
+  } catch {}
+  try {
+    $tp = $element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+    if ($null -ne $tp) { return [string]$tp.DocumentRange.GetText(-1) }
+  } catch {}
+  return ""
+}
+
 $tabChar = [string][char]9
 # 内置 profiles.json + 用户 profiles.local.json 覆盖/追加/禁用；每次解析前检查 mtime，无需重启桥。
 $script:profiles = @()
@@ -1094,6 +1110,18 @@ while ($true) {
           $res = "ERR" + $tabChar + "CHAT_MULTILINE_REFUSED" + $tabChar + "0"
         } else {
           $res = [XiaoyiDictationInjector]::Send($text, $h.ToInt64())
+          if ($autoSubmit -and $profileSend -and $focusBefore.Mode -eq "uia_edit" -and -not [string]::IsNullOrEmpty($text) -and
+              $res.StartsWith("ERR" + $tabChar + "INJECT_FAILED" + $tabChar)) {
+            try {
+              $afterFocus = Get-FocusSnapshot
+              $actualText = if ($null -ne $afterFocus) { Get-ControlText $afterFocus.Element } else { "" }
+              if ($actualText -and $actualText.Contains($text)) {
+                # SendInput 可能只丢了尾部 key-up，但文字已经完整进入输入框；继续执行回车。
+                $focusBefore = $afterFocus
+                $res = "OK" + $tabChar + $text.Length + $tabChar + "0"
+              }
+            } catch {}
+          }
           if ($autoSubmit -and $res.StartsWith("OK" + $tabChar)) {
             if ([XiaoyiDictationInjector]::GetForegroundWindow().ToInt64() -ne $h.ToInt64()) {
               $submitReason = "focus_changed"

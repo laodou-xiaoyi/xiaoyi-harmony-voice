@@ -26,7 +26,7 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.1"
+const BRIDGE_VERSION = "0.5.2"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -1357,7 +1357,7 @@ export function apply(ctx, config) {
               }
               if (!(await checkIdle())) return
               // Codex 从“空闲”切到“正在思考”可能发生在两次 UIA 读取之间；发送前再确认一次。
-              await replySleep(120)
+              await replySleep(250)
               if (!(await checkIdle())) return
             }
             if (targetProfile && targetProfile.reply && (targetProfile.reply.strategy === "qoder" || targetProfile.reply.strategy === "baseline-diff") && t.hwnd > 0) {
@@ -1376,18 +1376,21 @@ export function apply(ctx, config) {
           try { outcome = await dictation.dictation(payload) } catch (error) { cancelDshExpectation(armedDsh); throw error }
           const body = outcome.body || {}
           if (outcome.status >= 400 && targetProfile && targetProfile.reply && targetProfile.reply.strategy === "chatgpt-desktop" && body.code === "INJECT_FAILED") {
-            try {
-              const post = await uia.snapshot({ hwnd: t.hwnd })
-              if (post && post.ok === true && isChatGptDesktopGenerating(post)) {
-                sendJson(res, 409, {
-                  ok: false,
-                  state: "error",
-                  code: "TARGET_BUSY",
-                  error: "ChatGPT / Codex 正好进入回答或执行状态，未写入。请等它结束后再发送。",
-                })
-                return
-              }
-            } catch {}
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt > 0) await replySleep(180)
+              try {
+                const post = await uia.snapshot({ hwnd: t.hwnd })
+                if (post && post.ok === true && isChatGptDesktopGenerating(post)) {
+                  sendJson(res, 409, {
+                    ok: false,
+                    state: "error",
+                    code: "TARGET_BUSY",
+                    error: "ChatGPT / Codex 正好进入回答或执行状态，请等它结束后再发送。",
+                  })
+                  return
+                }
+              } catch {}
+            }
           }
           const success = outcome.status >= 200 && outcome.status < 300 && body.ok === true && body.submitted === true
           if (success) requestMetrics.modelCalls++

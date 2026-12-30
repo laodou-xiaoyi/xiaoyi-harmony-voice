@@ -38,6 +38,8 @@ const base = {
 {
   const busy = { ...base, buttonRects: [...base.buttonRects, B("停止", 1272, 980, 29, 28)] , elements: [...base.elements, { type: "ControlType.Button", name: "停止", x: 1272, y: 980, w: 29, h: 28, rid: "stop", off: false, offscreen: false }] }
   assert.equal(isChatGptDesktopGenerating(busy), true)
+  const busyCommand = { ...base, buttonRects: [...base.buttonRects, B("正在执行 2 条命令", 287, 862, 172, 24)], elements: [...base.elements, { type: "ControlType.Button", name: "正在执行 2 条命令", x: 287, y: 862, w: 172, h: 24, rid: "busy-cmd", off: false, offscreen: false }] }
+  assert.equal(isChatGptDesktopGenerating(busyCommand), true, "正在执行 N 条命令也必须判忙")
   const r = extractChatGptDesktopReply(busy, null, "现在调试好了吗")
   assert.equal(r.ok, false); assert.equal(r.generating, true)
 }

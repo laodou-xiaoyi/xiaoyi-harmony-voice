@@ -8,7 +8,7 @@ const ASSISTANT_MARKER = /^(?:ChatGPT\s*说[:：]|ChatGPT\s+said\s*[:：]?)$/i
 const USER_MARKER = /^(?:你说\s*[:：]|You\s+said\s*[:：]?)$/i
 const TIME_LINE = /^(?:(?:今天|昨天|星期[一二三四五六日天])\s*)?\d{1,2}[:：]\d{2}$/
 const STATUS_TEXT = /^(?:正在(?:思考|生成|回答|执行|调用|停止).*|处理中.*|执行了.*|用时\s*.*|已处理.*|已完成.*)$/
-const GENERATING_BUTTON = /^(?:停止(?:生成|回答|执行)?|正在(?:思考|生成|回答|执行|调用)|处理中.*)$/
+const GENERATING_BUTTON = /^(?:停止(?:生成|回答|执行)?|正在(?:思考|生成|回答|执行|调用).*|处理中.*)$/
 const STATUS_BUTTON = /^(?:正在(?:思考|生成|回答|执行|调用)|执行了|用时|已处理|已完成).*$/
 
 function normalizeComparable(s) {
