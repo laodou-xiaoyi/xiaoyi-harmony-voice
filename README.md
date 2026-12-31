@@ -9,7 +9,7 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为 v2.2.7（尚未发布）。
+- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地实时听写版应用包为鸿蒙 v2.2.7、安卓 v2.2.1（尚未发布）。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
@@ -28,14 +28,14 @@
 | 组件 | 状态 |
 |---|---|
 | 鸿蒙应用 2.2.7 | 修复 ChatGPT/Codex 回复取回与 TTS 打断：完整文档定位正式回复；朗读期间仅在 `type=1` 播放完成后结束状态，主按钮全程保持橙色“停止朗读（点此打断）” |
-| 安卓应用 2.2.0 | 已构建调试 APK（约 64 MB）；本轮本机未连接安卓真机，实时听写代码与 2.1.0 已验证的 AI/USB 链路已合入，待接上安卓真机复测 |
+| 安卓应用 2.2.1 | 默认 Wi‑Fi HTTPS `192.168.31.64:17891` + 内置 CA/SPKI 固定；统一 `/voice/dictate`、`/voice/dictate/reply`；新增显式“实时听写”入口与朗读打断；已构建调试 APK，待安卓真机复测 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
 | 独立语音桥 0.5.4 | 不依赖 DSH 宿主，ChatGPT/Codex 回复提取、长语音与自动回车回归通过 |
 | WorkBuddy AI | 已实测：桌面窗口直发（文字/图片），发送后从本机会话 JSONL 取回回复；默认走 WorkBuddy 桌面端当前模型 |
 | DSH / DeepSeek | WiFi 独立桥检测到前台 DSH 时，代理到本机 DSH 桌面插件；用户语音和回复显示在当前 DSH 桌面对话，不再转后台 CLI |
 | 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
 | ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
-| Qoder CN / 微信 | 沿用已验证的 UIA 通道与安全规则 |
+| Qoder CN / 元宝 | Qoder CN 已实测；元宝走通用 UIA 基线差分，响应会标注 `targetVerified=false` |
 | Word / WPS / 记事本 / 文本编辑器 / 表格单元格 / 搜索栏 | 实时听写：边说边同步、改字删字、不自动回车、切窗口立即停机；2.2.2 支持暂停改字后继续追加，并取消整段清除 |
 
 图片/文件发送支持范围：**豆包工作**已实测通过；**DSH 插件模式**支持图片/文件；**WorkBuddy 桌面端**已端到端实测图片和文件发图并取回回复；**ChatGPT / Codex 桌面端**已接通图片/文件粘贴附件与图片回复提取（需等当前回答结束后再拍/再传）；**Qoder/元宝**支持通用图片/文件附件。DeepSeek 独立通道仍为文字。
@@ -103,7 +103,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
    `/sdcard/Android/data/cn.xiaoyi.voice/files/models/`
 4. 顶部两个按钮分别为“AI 语音助手 / USB 音响”。
 
-安装包：`dist/xiaoyi-android-2.2.0-debug.apk`
+安装包：`dist/xiaoyi-android-2.2.1-debug.apk`
 
 完整步骤见 [安装与打包说明](docs/安装与打包说明.md) 和 [功能使用说明书](docs/手机当音响_功能使用说明书.md)。
 

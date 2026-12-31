@@ -380,6 +380,7 @@ class WindowsAudioEngine:
         self.loopback_match = loopback_match.strip().casefold()
         self.disable_virtual_mic = disable_virtual_mic
         self.pa = pyaudio.PyAudio()
+        self.loopback_pa: Any = None
         self.wasapi_host_index = int(
             self.pa.get_host_api_info_by_type(pyaudio.paWASAPI)["index"]
         )
@@ -387,8 +388,6 @@ class WindowsAudioEngine:
         self.mic_stream: Any = None
         self.loopback_stream: Any = None
         self.threads: list[threading.Thread] = []
-        self.phone_mic_ready = False
-        self.phone_speaker_ready = False
 
     def _wasapi_devices(self) -> list[dict[str, Any]]:
         devices: list[dict[str, Any]] = []
@@ -410,17 +409,16 @@ class WindowsAudioEngine:
                 return info
         return None
 
-    def _find_loopback(self) -> dict[str, Any] | None:
-        loopbacks = list(self.pa.get_loopback_device_info_generator())
+    def _find_loopback(self, pa: Any = None) -> dict[str, Any] | None:
+        p = pa or self.pa
+        loopbacks = list(p.get_loopback_device_info_generator())
         if self.loopback_match:
             for info in loopbacks:
                 if self.loopback_match in str(info.get("name", "")).casefold():
                     return info
-            self.bridge.log(
-                f"未找到指定回环设备：{self.loopback_match}，改用系统默认播放设备"
-            )
+            self.bridge.log(f"未找到指定回环设备：{self.loopback_match}，改用系统默认播放设备")
         try:
-            return self.pa.get_default_wasapi_loopback()
+            return p.get_default_wasapi_loopback()
         except Exception as exc:
             self.bridge.log(f"无法获取默认 WASAPI 回环设备：{exc}")
             return loopbacks[0] if loopbacks else None
@@ -446,7 +444,6 @@ class WindowsAudioEngine:
                 mic_output = None
             try:
                 self._start_loopback(loopback)
-                self.phone_speaker_ready = True
             except Exception as exc:
                 self.bridge.log(f"启动电脑声音回环失败：{exc}")
 
@@ -462,33 +459,23 @@ class WindowsAudioEngine:
             self.bridge.log(f"手机麦克风输出设备：{out_name}")
             try:
                 self._start_phone_mic_output(mic_output)
-                self.phone_mic_ready = True
             except Exception as exc:
                 self.bridge.log(f"启动虚拟麦克风输出失败：{exc}")
 
         for thread in self.threads:
             thread.start()
 
-    def _start_loopback(self, info: dict[str, Any]) -> None:
+    def _open_loopback(self, pa: Any, info: dict[str, Any]) -> tuple[Any, int, int, int]:
         rate = int(round(float(info.get("defaultSampleRate", 48000.0))))
         channels = max(1, min(2, int(info.get("maxInputChannels", 2))))
         frames = max(160, int(rate * AUDIO_BLOCK_MS / 1000))
-        stream = self.pa.open(
-            format=pyaudio.paFloat32,
-            channels=channels,
-            rate=rate,
-            input=True,
-            input_device_index=int(info["index"]),
-            frames_per_buffer=frames,
-        )
+        stream = pa.open(format=pyaudio.paFloat32, channels=channels, rate=rate, input=True, input_device_index=int(info["index"]), frames_per_buffer=frames)
+        return stream, rate, channels, frames
+
+    def _start_loopback(self, info: dict[str, Any]) -> None:
+        stream, rate, channels, frames = self._open_loopback(self.pa, info)
         self.loopback_stream = stream
-        self.threads.append(
-            threading.Thread(
-                target=self._loopback_worker,
-                args=(stream, rate, channels, frames),
-                daemon=True,
-            )
-        )
+        self.threads.append(threading.Thread(target=self._loopback_worker, args=(stream, rate, channels, frames), daemon=True))
 
     def _start_phone_mic_output(self, info: dict[str, Any]) -> None:
         rate = int(round(float(info.get("defaultSampleRate", 48000.0))))
@@ -511,33 +498,49 @@ class WindowsAudioEngine:
             )
         )
 
-    def _loopback_worker(
-        self, stream: Any, rate: int, channels: int, frames: int
-    ) -> None:
-        resampler = StreamResampler(rate, PHONE_RATE)
-        target_frames = max(
-            1, int(round(frames * PHONE_RATE / float(rate)))
-        )
-        pending = np.empty(0, dtype=np.float32)
-        try:
+    def _loopback_worker(self, stream: Any, rate: int, channels: int, frames: int) -> None:
+        while not self.stop_event.is_set():
+            resampler = StreamResampler(rate, PHONE_RATE)
+            target_frames = max(1, int(round(frames * PHONE_RATE / float(rate))))
+            pending = np.empty(0, dtype=np.float32)
+            try:
+                while not self.stop_event.is_set():
+                    raw = stream.read(frames, exception_on_overflow=False)
+                    block = np.frombuffer(raw, dtype=np.float32)
+                    if block.size == 0: continue
+                    if channels > 1: block = block.reshape(-1, channels).mean(axis=1)
+                    resampled = resampler.process(block)
+                    if resampled.size == 0: continue
+                    pending = np.concatenate([pending, resampled])
+                    while pending.size >= target_frames:
+                        chunk = pending[:target_frames]; pending = pending[target_frames:]
+                        self.bridge.send_to_phone(float_to_pcm16_bytes(chunk))
+            except Exception as exc:
+                if not self.stop_event.is_set():
+                    self.bridge.log(f"电脑声音回环线程停止：{exc}，正在重连")
+            try: stream.stop_stream(); stream.close()
+            except Exception: pass
+            if self.stop_event.wait(1.0): break
             while not self.stop_event.is_set():
-                raw = stream.read(frames, exception_on_overflow=False)
-                block = np.frombuffer(raw, dtype=np.float32)
-                if block.size == 0:
-                    continue
-                if channels > 1:
-                    block = block.reshape(-1, channels).mean(axis=1)
-                resampled = resampler.process(block)
-                if resampled.size == 0:
-                    continue
-                pending = np.concatenate([pending, resampled])
-                while pending.size >= target_frames:
-                    chunk = pending[:target_frames]
-                    pending = pending[target_frames:]
-                    self.bridge.send_to_phone(float_to_pcm16_bytes(chunk))
-        except Exception as exc:
-            if not self.stop_event.is_set():
-                self.bridge.log(f"电脑声音回环线程停止：{exc}")
+                pa = None
+                try:
+                    pa = pyaudio.PyAudio()
+                    info = self._find_loopback(pa)
+                    if info is None: raise RuntimeError("没有可用的回环设备")
+                    stream, rate, channels, frames = self._open_loopback(pa, info)
+                    if self.loopback_pa is not None:
+                        try: self.loopback_pa.terminate()
+                        except Exception: pass
+                    self.loopback_pa = pa
+                    self.loopback_stream = stream
+                    self.bridge.log(f"电脑声音来源：{info.get('name', '')}")
+                    break
+                except Exception as exc:
+                    if pa is not None:
+                        try: pa.terminate()
+                        except Exception: pass
+                    self.bridge.log(f"重新打开电脑声音回环失败：{exc}")
+                    if self.stop_event.wait(1.0): return
 
     def _phone_mic_worker(
         self, stream: Any, rate: int, channels: int, frames: int
@@ -587,19 +590,13 @@ class WindowsAudioEngine:
 
     def close(self) -> None:
         for stream in (self.mic_stream, self.loopback_stream):
-            if stream is not None:
-                try:
-                    stream.stop_stream()
-                except Exception:
-                    pass
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-        try:
-            self.pa.terminate()
-        except Exception:
-            pass
+            if stream is None: continue
+            try: stream.stop_stream(); stream.close()
+            except Exception: pass
+        for pa in (self.pa, self.loopback_pa):
+            if pa is not None:
+                try: pa.terminate()
+                except Exception: pass
 
 
 def list_audio_devices() -> None:

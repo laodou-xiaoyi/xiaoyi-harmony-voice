@@ -13,7 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $PSScriptRoot "tools"
 $adb = if ($env:ADB_EXE) { $env:ADB_EXE } else { Join-Path $tools "adb.exe" }
 if (-not (Test-Path -LiteralPath $adb)) { throw "adb.exe not found. Put platform-tools in pc_bridge\tools or set ADB_EXE." }
-if (-not $Apk) { $Apk = Join-Path $root "dist\xiaoyi-android-2.2.0-debug.apk" }
+if (-not $Apk) { $Apk = Join-Path $root "dist\xiaoyi-android-2.2.1-debug.apk" }
 if (-not (Test-Path -LiteralPath $Apk)) { throw "APK not found: $Apk" }
 
 $lines = @(& $adb devices 2>&1)
@@ -37,7 +37,7 @@ if (Test-Path -LiteralPath $cfgPath) {
 }
 if ($VoicePort -le 0) { $VoicePort = if ($cfg -and $cfg.port) { [int]$cfg.port } else { 17890 } }
 if (-not $BridgeToken -and $cfg) { $BridgeToken = [string]$cfg.token }
-if (-not $BridgeUrl) { $BridgeUrl = "http://127.0.0.1:$VoicePort" }
+if (-not $BridgeUrl) { $BridgeUrl = "https://192.168.31.64:$VoicePort" }
 
 if (-not $SkipInstall) {
   Write-Output "Installing Android APK on $serial ..."

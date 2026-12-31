@@ -1,7 +1,7 @@
 {
   "version": 2,
   "max_operator_tools": 17,
-  "max_http_routes": 11,
+  "max_http_routes": 10,
   "max_target_profiles": 6,
   "baseline_main_lines": 9514,
   "max_main_lines_after_10_percent_reduction": 8562,

@@ -134,6 +134,7 @@ struct Index {
     if (this.showSettings) { this.showSettings = false; return true; }
     if (this.showVocab) { this.showVocab = false; return true; }
     if (this.liveSync) { this.leaveLiveDictation(); return true; }
+    if (this.phase === 'speaking') { this.stopSpeaking(); return true; }
     return false;
   }
 
@@ -188,6 +189,7 @@ struct Index {
   }
 
   // ---------- 配置（preferences 持久化：桥地址/口令 + 纠错词库） ----------
+  private isAllowedBridgeUrl(url: string): boolean { return url.indexOf('https://') === 0 || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url); }
   private pref(): preferences.Preferences {
     let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     return preferences.getPreferencesSync(ctx, { name: PREFS_NAME });
@@ -208,7 +210,7 @@ struct Index {
         p.putSync('wifiBridgeMigrated', true);
         p.flush().then(() => {}).catch((e: BusinessError) => {});
       }
-      if (u && (u.indexOf('https://') === 0 || u.indexOf('http://127.0.0.1') === 0 || u.indexOf('http://localhost') === 0)) {
+      if (u && this.isAllowedBridgeUrl(u)) {
         this.bridge = u;
       }
       if (t) { this.token = t; }
@@ -219,7 +221,7 @@ struct Index {
     let url = this.setUrl.trim();
     while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
     let tok = this.setToken.trim();
-    if (url.indexOf('https://') !== 0 && url.indexOf('http://127.0.0.1') !== 0 && url.indexOf('http://localhost') !== 0) {
+    if (!this.isAllowedBridgeUrl(url)) {
       this.status = '局域网桥必须使用 https://（仅本机回环可临时用 http://）。';
       return;
     }
@@ -1180,7 +1182,7 @@ struct Index {
     let url = this.setUrl.trim();
     while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
     let tok = this.setToken.trim();
-    if (url.indexOf('https://') !== 0 && url.indexOf('http://127.0.0.1') !== 0 && url.indexOf('http://localhost') !== 0) {
+    if (!this.isAllowedBridgeUrl(url)) {
       this.status = '局域网桥必须使用 https://。';
       return;
     }
@@ -1506,9 +1508,9 @@ struct Index {
   SettingsPanel() {
     Column({ space: 12 }) {
       Text('桥设置').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
-      Text('填写电脑端语音桥的地址和口令。USB 直连用 http://127.0.0.1:17890；局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。')
+      Text('填写电脑端语音桥的地址和口令。Wi‑Fi 默认用 https://192.168.31.64:17891；USB 回退用 http://127.0.0.1:17891。局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。')
         .fontSize(13).fontColor('#7E9C96').width('90%')
-      TextInput({ placeholder: 'https://192.168.31.64:17890', text: this.setUrl })
+      TextInput({ placeholder: 'https://192.168.31.64:17891', text: this.setUrl })
         .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
         .onChange((v: string) => { this.setUrl = v; })
       TextInput({ placeholder: '口令（bridge.txt 第二行）', text: this.setToken })

@@ -27,6 +27,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.Base64
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -39,7 +40,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,10 +48,18 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManagerFactory
 
 class VoiceActivity : Activity() {
     companion object {
@@ -61,7 +69,10 @@ class VoiceActivity : Activity() {
         private const val REQ_CAMERA_ACTIVITY = 52
         private const val REQ_FILE_PICK = 53
         private const val MAX_FILE_BYTES = 60L * 1024L * 1024L
-        private const val DEFAULT_BRIDGE = "http://127.0.0.1:17890"
+        private const val DEFAULT_BRIDGE = "https://192.168.31.64:17891"
+        private const val BRIDGE_HOST = "192.168.31.64"
+        private const val BRIDGE_SPKI_PIN = "avpOvUTB08EfhiL7+h02QfgV94pDxxzzUXZlTfCNdtM="
+        private const val REPLY_TIMEOUT_MS = 430000L
         private const val SAMPLE_RATE = 16000
         private const val GREEN = 0xFF68ECC4.toInt()
         private const val INK = 0xFF0B1816.toInt()
@@ -72,7 +83,6 @@ class VoiceActivity : Activity() {
         private val OFF = Color.rgb(45, 70, 63)
         private val OFF_TEXT = Color.rgb(170, 195, 186)
         private val WARM = Color.rgb(244, 140, 108)
-        private const val DISTILL_SYSTEM = "你是口语整理器。输入是语音识别文本。把它改写成一句简洁、明确、忠实的中文请求。必须保留数字、对象、动作和限制；删除口头语和重复；不得添加原文没有的信息；不要回答或执行请求。只输出改写后的句子，不要加“原话整理后：”这样的前缀，不要解释。"
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -84,6 +94,7 @@ class VoiceActivity : Activity() {
     private lateinit var cameraButton: Button
     private lateinit var attachRow: LinearLayout
     private lateinit var fileButton: Button
+    private lateinit var liveButton: Button
     private lateinit var detailView: TextView
     private lateinit var modeButton: Button
     private lateinit var subtitleView: TextView
@@ -109,6 +120,7 @@ class VoiceActivity : Activity() {
     private val pcmLock = Any()
     private var bridgeBase = DEFAULT_BRIDGE
     private var bridgeToken = ""
+    private val bridgeSslFactory: SSLSocketFactory by lazy { createBridgeSslFactory() }
     private var dictationMode = false
     private var dictationVad: Vad? = null
     private val dictationQueue = LinkedBlockingQueue<FloatArray>()
@@ -145,6 +157,7 @@ class VoiceActivity : Activity() {
     @Volatile private var streamVoiceStartedAt = 0L
     @Volatile private var streamVoiceFirstPartialLogged = false
     @Volatile private var streamVoiceLive = false
+    @Volatile private var streamVoicePrefix = ""
 
     // Real-time dictation into the current editable PC field (WPS/Notepad/search bar).
     // The session locks that field on the PC and only ever replaces the inserted suffix.
@@ -285,6 +298,16 @@ class VoiceActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onBackPressed() {
+        if (state == "speaking") { stopSpeaking(); return }
+        if (liveSyncActive) {
+            abortLiveSync("已返回 AI 语音助手 · 点一下开始说话")
+            statusView.setTextColor(TEXT)
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_AUDIO && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
@@ -302,12 +325,46 @@ class VoiceActivity : Activity() {
             val f = File(getExternalFilesDir(null), "bridge.txt")
             if (!f.isFile) return
             val lines = f.readText().lines().map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.isNotEmpty() && lines[0].startsWith("http")) bridgeBase = lines[0].trimEnd('/')
+            if (lines.isNotEmpty()) {
+                val candidate = lines[0].trimEnd('/')
+                if (isAllowedBridgeUrl(candidate)) bridgeBase = candidate
+            }
             if (lines.size >= 2) bridgeToken = lines[1]
             Log.i(TAG, "bridge config loaded: " + bridgeBase)
         } catch (e: Throwable) {
             Log.e(TAG, "bridge config load failed", e)
         }
+    }
+
+    private fun isAllowedBridgeUrl(url: String): Boolean {
+        if (url.startsWith("https://")) return true
+        return Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/|$)").containsMatchIn(url)
+    }
+
+    private fun openBridgeConnection(url: String): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        if (conn is HttpsURLConnection && conn.url.host == BRIDGE_HOST) conn.sslSocketFactory = bridgeSslFactory
+        return conn
+    }
+
+    private fun createBridgeSslFactory(): SSLSocketFactory {
+        val cf = CertificateFactory.getInstance("X.509")
+        val cert = resources.openRawResource(R.raw.xiaoyi_bridge_ca).use { cf.generateCertificate(it) }
+        val ks = KeyStore.getInstance(KeyStore.getDefaultType())
+        ks.load(null, null)
+        ks.setCertificateEntry("xiaoyi-bridge", cert)
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        tmf.init(ks)
+        val ctx = SSLContext.getInstance("TLS")
+        ctx.init(null, tmf.trustManagers, null)
+        return ctx.socketFactory
+    }
+
+    private fun verifyBridgePin(conn: HttpURLConnection) {
+        if (conn !is HttpsURLConnection || conn.url.host != BRIDGE_HOST) return
+        val cert = conn.serverCertificates.firstOrNull() ?: throw SSLPeerUnverifiedException("missing bridge certificate")
+        val actual = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded), Base64.NO_WRAP)
+        if (actual != BRIDGE_SPKI_PIN) throw SSLPeerUnverifiedException("bridge certificate pin mismatch")
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -522,7 +579,7 @@ class VoiceActivity : Activity() {
 
         cameraButton = Button(this)
         cameraButton.text = "拍照给AI"
-        cameraButton.textSize = 16f
+        cameraButton.textSize = 15f
         cameraButton.isAllCaps = false
         cameraButton.setTextColor(GREEN)
         cameraButton.background = rounded(SURFACE, 22)
@@ -530,11 +587,19 @@ class VoiceActivity : Activity() {
 
         fileButton = Button(this)
         fileButton.text = "选文件发给AI"
-        fileButton.textSize = 16f
+        fileButton.textSize = 14f
         fileButton.isAllCaps = false
         fileButton.setTextColor(GREEN)
         fileButton.background = rounded(SURFACE, 22)
         fileButton.setOnClickListener { pickFileForXiaoyi() }
+
+        liveButton = Button(this)
+        liveButton.text = "实时听写"
+        liveButton.textSize = 15f
+        liveButton.isAllCaps = false
+        liveButton.setTextColor(WARM)
+        liveButton.background = rounded(SURFACE, 22)
+        liveButton.setOnClickListener { startExplicitLiveDictation() }
 
         attachRow = LinearLayout(this)
         attachRow.orientation = LinearLayout.HORIZONTAL
@@ -543,6 +608,9 @@ class VoiceActivity : Activity() {
         val fileLp = LinearLayout.LayoutParams(0, dp(56), 1f)
         fileLp.leftMargin = dp(10)
         attachRow.addView(fileButton, fileLp)
+        val liveLp = LinearLayout.LayoutParams(0, dp(56), 1f)
+        liveLp.leftMargin = dp(10)
+        attachRow.addView(liveButton, liveLp)
         val attachLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         attachLp.topMargin = dp(12)
         root.addView(attachRow, attachLp)
@@ -645,10 +713,10 @@ class VoiceActivity : Activity() {
                 mainButton.setTextColor(OFF_TEXT)
             }
             "speaking" -> {
-                mainButton.text = "AI正在说话…"
-                mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
-                mainButton.setTextColor(OFF_TEXT)
+                mainButton.text = "停止朗读（点此打断）"
+                mainButton.isEnabled = true
+                mainButton.background = rounded(WARM, 28)
+                mainButton.setTextColor(INK)
             }
             "error" -> {
                 mainButton.text = "重新加载模型"
@@ -660,7 +728,7 @@ class VoiceActivity : Activity() {
         cameraButton.isEnabled = s == "ready" && !liveSyncActive
         cameraButton.alpha = if (s == "ready" && !liveSyncActive) 1f else 0.4f
         if (::modeButton.isInitialized) {
-            val canSwitch = s == "ready" || s == "dictating"
+            val canSwitch = s == "ready" || s == "dictating" || liveSyncActive
             modeButton.isEnabled = canSwitch
             modeButton.alpha = if (canSwitch) 1f else 0.45f
         }
@@ -668,7 +736,10 @@ class VoiceActivity : Activity() {
     }
 
     private fun renderModeButton() {
-        if (dictationMode) {
+        if (liveSyncActive) {
+            modeButton.text = "← 返回 AI 助手"
+            modeButton.setTextColor(GREEN)
+        } else if (dictationMode) {
             modeButton.text = "● 去向：听写电脑 ›"
             modeButton.setTextColor(GREEN)
         } else {
@@ -679,9 +750,11 @@ class VoiceActivity : Activity() {
     }
 
     private fun applyModeVisibility() {
-        // Unified voice input: one screen only. No destination toggle or photo/file buttons.
         // The reply card is shown only when a supported chat reply is actually being awaited/received.
-        modeButton.visibility = View.GONE
+        if (::modeButton.isInitialized) {
+            renderModeButton()
+            modeButton.visibility = if (liveSyncActive) View.VISIBLE else View.GONE
+        }
         if (::replyView.isInitialized) replyView.visibility = if (replyVisible && !dictationMode && !liveSyncActive) View.VISIBLE else View.GONE
         if (::attachRow.isInitialized) attachRow.visibility = if (state == "ready" && !dictationMode && !liveSyncActive) View.VISIBLE else View.GONE
         val chromeVisible = if (imeVisible) View.GONE else View.VISIBLE
@@ -736,13 +809,13 @@ class VoiceActivity : Activity() {
         transcriptView.isCursorVisible = canEditTranscript
         fileButton.isEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
         fileButton.alpha = if (fileButton.isEnabled) 1f else 0.4f
+        if (::liveButton.isInitialized) {
+            liveButton.isEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
+            liveButton.alpha = if (liveButton.isEnabled) 1f else 0.4f
+        }
         if (::attachRow.isInitialized) attachRow.visibility = if (ready && !liveSyncActive) View.VISIBLE else View.GONE
         val hasDraft = hasUnsentTranscript()
-        val showClear = if (liveSyncActive) {
-            (state == "recording" && streamVoiceActive) || (state == "ready" && transcriptView.text.toString().isNotEmpty())
-        } else {
-            !dictationMode && (state == "recording" || (state == "ready" && hasDraft))
-        }
+        val showClear = !liveSyncActive && !dictationMode && (state == "recording" || (state == "ready" && hasDraft))
         if (::clearButton.isInitialized) {
             clearButton.visibility = if (showClear) View.VISIBLE else View.GONE
             clearButton.isEnabled = showClear
@@ -755,12 +828,20 @@ class VoiceActivity : Activity() {
                 else -> "点一下，开始说话"
             }
         }
+        if (::modeButton.isInitialized) {
+            renderModeButton()
+            modeButton.visibility = if (liveSyncActive) View.VISIBLE else View.GONE
+            val canSwitch = state == "ready" || state == "dictating" || liveSyncActive
+            modeButton.isEnabled = canSwitch
+            modeButton.alpha = if (canSwitch) 1f else 0.45f
+        }
     }
 
     private fun onModeClick() {
         if (liveSyncActive) {
-            endLiveSyncSession(true)
-            statusView.text = "已结束实时听写。"
+            abortLiveSync("已返回 AI 语音助手 · 点一下开始说话")
+            statusView.setTextColor(TEXT)
+            return
         }
         if (state == "dictating") stopDictationStream(false)
         if (state != "ready") {
@@ -813,11 +894,12 @@ class VoiceActivity : Activity() {
 
     private fun onMainClick() {
         when (state) {
+            "speaking" -> stopSpeaking()
             "ready" -> when {
                 dictationMode -> startDictationStream()
-                liveSyncActive -> probeAndStartVoice()
+                liveSyncActive -> resumeLiveDictation()
                 hasUnsentTranscript() -> sendDraftText()
-                else -> probeAndStartVoice()
+                else -> startChatVoice()
             }
             "recording" -> if (streamVoiceActive) finishStreamingToReview(autoSend = !streamVoiceLive) else stopAndRecognize(autoSend = true)
             "dictating" -> stopDictationStream(true)
@@ -997,6 +1079,7 @@ class VoiceActivity : Activity() {
         val requestId = UUID.randomUUID().toString()
         Thread {
             val started = System.currentTimeMillis()
+            val deadline = started + REPLY_TIMEOUT_MS
             try {
                 val enc = URLEncoder.encode(requestId, "UTF-8")
                 val reply = httpPostFile(uri, name, requestId)
@@ -1016,8 +1099,12 @@ class VoiceActivity : Activity() {
                 Log.i(TAG, "file accepted requestId=" + requestId + " ms=" + (System.currentTimeMillis() - started))
                 ui.post { statusView.text = "文件已送达，AI正在看…" }
                 while (!activityExiting) {
+                    if (System.currentTimeMillis() >= deadline) {
+                        ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看。" }
+                        return@Thread
+                    }
                     try {
-                        val raw = httpGet(bridgeBase + "/voice/reply?requestId=" + enc)
+                        val raw = httpGet(bridgeBase + "/voice/dictate/reply?requestId=" + enc)
                         if (raw != null) {
                             val obj = JSONObject(raw)
                             when (obj.optString("state")) {
@@ -1039,7 +1126,7 @@ class VoiceActivity : Activity() {
                                     }
                                     return@Thread
                                 }
-                                "error" -> {
+                                "error", "timeout" -> {
                                     val replyError = obj.optString("error", "未知错误")
                                     Log.w(TAG, "file reply error " + replyError)
                                     ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "文件发送失败：" + replyError }
@@ -1065,7 +1152,7 @@ class VoiceActivity : Activity() {
 
     private fun httpPostFile(uri: Uri, name: String, requestId: String): DictationReply {
         val url = bridgeBase + "/voice/file?requestId=" + URLEncoder.encode(requestId, "UTF-8") + "&filename=" + URLEncoder.encode(name, "UTF-8")
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = openBridgeConnection(url)
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 4000
@@ -1090,6 +1177,7 @@ class VoiceActivity : Activity() {
                 }
             }
             val code = conn.responseCode
+            verifyBridgePin(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val raw = try { stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "" } catch (e: Throwable) { "" }
             return DictationReply(code, raw)
@@ -1228,7 +1316,7 @@ class VoiceActivity : Activity() {
                 if (!activityExiting) ui.post {
                     if (state == "sending") {
                         sentTranscriptBaseline = textInTranscriptForSend()
-                        if (submitted && submitReason.startsWith("chat_window_")) {
+                        if (submitted) {
                             replyVisible = true
                             replyView.text = targetName + "：正在回复…"
                             setState("thinking")
@@ -1285,7 +1373,7 @@ class VoiceActivity : Activity() {
         val who = targetName
         Thread {
             val started = System.currentTimeMillis()
-            val deadline = started + 430000L
+            val deadline = started + REPLY_TIMEOUT_MS
             var lastWaitNotice = 0L
             try {
                 while (!activityExiting && gen == replyPollGen) {
@@ -1306,7 +1394,7 @@ class VoiceActivity : Activity() {
                     }
                     try {
                         val enc = URLEncoder.encode(requestId, "UTF-8")
-                        val url = bridgeBase + "/voice/reply?requestId=" + enc
+                        val url = bridgeBase + "/voice/dictate/reply?requestId=" + enc
                         val raw = httpGet(url)
                         if (raw != null) {
                             val obj = JSONObject(raw)
@@ -1403,6 +1491,7 @@ class VoiceActivity : Activity() {
         val requestId = UUID.randomUUID().toString()
         Thread {
             val started = System.currentTimeMillis()
+            val deadline = started + REPLY_TIMEOUT_MS
             try {
                 val enc = URLEncoder.encode(requestId, "UTF-8")
                 val accepted = httpPostImage(bridgeBase + "/voice/image?requestId=" + enc + "&camera=" + URLEncoder.encode(facing, "UTF-8"), jpeg)
@@ -1420,8 +1509,12 @@ class VoiceActivity : Activity() {
                 }
                 // No deadline: keep polling until a reply/error arrives or the user leaves this screen.
                 while (!activityExiting) {
+                    if (System.currentTimeMillis() >= deadline) {
+                        ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看。" }
+                        return@Thread
+                    }
                     try {
-                        val raw = httpGet(bridgeBase + "/voice/reply?requestId=" + enc)
+                        val raw = httpGet(bridgeBase + "/voice/dictate/reply?requestId=" + enc)
                         if (raw != null) {
                             val obj = JSONObject(raw)
                             when (obj.optString("state")) {
@@ -1443,7 +1536,7 @@ class VoiceActivity : Activity() {
                                     }
                                     return@Thread
                                 }
-                                "error" -> {
+                                "error", "timeout" -> {
                                     val replyError = obj.optString("error", "未知错误")
                                     Log.w(TAG, "bridge returned error for photo reply: " + replyError)
                                     ui.post { setState("ready"); statusView.text = "没等到照片回复：" + replyError }
@@ -1465,7 +1558,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun httpPostImage(url: String, bytes: ByteArray): String? {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = openBridgeConnection(url)
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 4000
@@ -1476,6 +1569,7 @@ class VoiceActivity : Activity() {
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
             val code = conn.responseCode
+            verifyBridgePin(conn)
             if (code !in 200..299) {
                 val errBody = try { conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "" } catch (e: Throwable) { "" }
                 Log.w(TAG, "POST image -> " + code)
@@ -1681,6 +1775,21 @@ class VoiceActivity : Activity() {
         }.start()
     }
 
+    private fun startExplicitLiveDictation() {
+        if (state != "ready" || liveSyncActive || dictationMode) return
+        probeAndStartVoice()
+    }
+
+    private fun resumeLiveDictation() {
+        if (state != "ready" || !liveSyncActive || streamVoiceActive) return
+        val prefix = transcriptView.text.toString().trim()
+        if (!startStreamingVoice(true, prefix)) {
+            statusView.setTextColor(WARM)
+            statusView.text = "继续听写需要流式识别模型；当前模型未加载。"
+            updateChatInputControls()
+        }
+    }
+
     private fun probeAndStartVoice() {
         if (state != "ready" || dictationMode) return
         val probeGen = ++liveProbeGen
@@ -1721,7 +1830,7 @@ class VoiceActivity : Activity() {
                 }
             }
             val reply = try {
-                httpPostDictation(bridgeBase + "/voice/live/start", "{}")
+                httpPostDictation(bridgeBase + "/voice/live/start", JSONObject().put("explicitLive", true).toString())
             } catch (e: Throwable) {
                 Log.w(TAG, "live probe failed " + e.javaClass.simpleName)
                 null
@@ -1773,7 +1882,11 @@ class VoiceActivity : Activity() {
                 } else {
                     liveSyncActive = false
                     liveSessionId = ""
-                    if (!startStreamingVoice(false)) startRecording()
+                    setState("ready")
+                    statusView.setTextColor(WARM)
+                    val detected = obj.optString("targetName").trim().ifBlank { "当前窗口" }
+                    statusView.text = "没有进入听写：检测到的是" + detected + "。请先点进 WPS、记事本或表格，再点“实时听写”。"
+                    updateChatInputControls()
                 }
             }
         }.start()
@@ -1920,6 +2033,7 @@ class VoiceActivity : Activity() {
         }
         liveFinalPending = false
         liveFinalText = ""
+        streamVoicePrefix = ""
         if (oldSid.isNotEmpty()) {
             Thread {
                 try {
@@ -1993,6 +2107,7 @@ class VoiceActivity : Activity() {
         streamVoiceActive = false
         streamVoiceGen += 1
         streamVoiceLive = false
+        streamVoicePrefix = ""
         try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
         val stream = streamVoiceStream
         streamVoiceStream = null
@@ -2020,7 +2135,7 @@ class VoiceActivity : Activity() {
     }
 
     /** Streaming Zipformer for both AI chat and live dictation into ordinary PC edit fields. */
-    private fun startStreamingVoice(live: Boolean): Boolean {
+    private fun startStreamingVoice(live: Boolean, initialPrefix: String = ""): Boolean {
         val recognizer = onlineAsr ?: return false
         val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return false
@@ -2056,6 +2171,7 @@ class VoiceActivity : Activity() {
         streamVoiceAudio = rec
         streamVoiceStream = stream
         streamVoiceLive = live
+        streamVoicePrefix = if (live) initialPrefix.trim() else ""
         streamVoiceActive = true
         transcriptView.clearFocus()
         try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(transcriptView.windowToken, 0) } catch (e: Throwable) {}
@@ -2067,10 +2183,11 @@ class VoiceActivity : Activity() {
         applyModeVisibility()
         chatFollowBottom = true
         suppressLiveWatcher = true
-        try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
-        sentTranscriptBaseline = ""
+        try { transcriptView.setText(if (live) streamVoicePrefix else "") } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = if (live) streamVoicePrefix else ""
         chatScrollView.scrollTo(0, 0)
         setState("recording")
+        if (live && streamVoicePrefix.isNotEmpty()) queueLiveSync(streamVoicePrefix, final = false)
         statusView.text = if (live) {
             "实时听写中 · 边说边写，不自动发送。勿在电脑里移动光标，点“停止听写”结束。"
         } else {
@@ -2095,15 +2212,15 @@ class VoiceActivity : Activity() {
                                 streamVoiceFirstPartialLogged = true
                                 Log.i(TAG, "streaming first partial after " + (System.currentTimeMillis() - streamVoiceStartedAt) + " ms")
                             }
-                            val shown = if (live) text else if (text.isEmpty()) "" else "你：" + text
+                            val shown = if (live) (streamVoicePrefix + text).trim() else if (text.isEmpty()) "" else "你：" + text
                             ui.post {
                                 if (gen == streamVoiceGen && streamVoiceActive && state == "recording") {
                                     suppressLiveWatcher = true
                                     try { transcriptView.setText(shown) } finally { suppressLiveWatcher = false }
                                     try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
                                     if (live) {
-                                        sentTranscriptBaseline = text
-                                        queueLiveSync(text, final = false)
+                                        sentTranscriptBaseline = shown
+                                        queueLiveSync(shown, final = false)
                                     }
                                 }
                             }
@@ -2148,6 +2265,7 @@ class VoiceActivity : Activity() {
         if (state != "recording" || !streamVoiceActive) return
         val wasLive = streamVoiceLive
         val liveSessionGen = liveGen
+        val livePrefix = if (wasLive) streamVoicePrefix else ""
         streamVoiceActive = false
         streamVoiceGen += 1
         try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
@@ -2175,9 +2293,10 @@ class VoiceActivity : Activity() {
             }
             if (activityExiting) return@Thread
             if (wasLive) {
+                val fullFinal = (livePrefix + finalText).trim()
                 ui.post {
                     if (!liveSyncActive || liveSessionGen != liveGen) return@post
-                    if (finalText.isBlank()) {
+                    if (fullFinal.isBlank()) {
                         suppressLiveWatcher = true
                         try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
                         sentTranscriptBaseline = ""
@@ -2187,15 +2306,15 @@ class VoiceActivity : Activity() {
                         queueLiveSync("", final = false)
                         updateChatInputControls()
                     } else {
-                        Log.i(TAG, "live dictation final: " + finalText)
+                        Log.i(TAG, "live dictation final: " + fullFinal)
                         suppressLiveWatcher = true
-                        try { transcriptView.setText(finalText) } finally { suppressLiveWatcher = false }
+                        try { transcriptView.setText(fullFinal) } finally { suppressLiveWatcher = false }
                         try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
-                        sentTranscriptBaseline = finalText
+                        sentTranscriptBaseline = fullFinal
                         setState("ready")
                         streamVoiceLive = false
                         statusView.text = "听写完成 · 正在同步最后文字…"
-                        queueLiveSync(finalText, final = true)
+                        queueLiveSync(fullFinal, final = true)
                         updateChatInputControls()
                     }
                 }
@@ -2220,7 +2339,7 @@ class VoiceActivity : Activity() {
         if (state != "recording" || !streamVoiceActive) return
         val wasLive = streamVoiceLive
         val liveSessionGen = liveGen
-        val text = streamVoiceLatest.trim()
+        val text = (if (wasLive) streamVoicePrefix + streamVoiceLatest.trim() else streamVoiceLatest.trim()).trim()
         streamVoiceActive = false
         streamVoiceGen += 1
         try { streamVoiceAudio?.stop() } catch (e: Throwable) {}
@@ -2535,7 +2654,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun httpPostDictation(url: String, body: String): DictationReply {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = openBridgeConnection(url)
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 2500
@@ -2545,47 +2664,11 @@ class VoiceActivity : Activity() {
             if (bridgeToken.isNotEmpty()) conn.setRequestProperty("X-Xiaoyi-Token", bridgeToken)
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            verifyBridgePin(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val raw = try { stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "" } catch (e: Throwable) { "" }
             return DictationReply(code, raw)
         } finally { conn.disconnect() }
-    }
-
-    private fun shouldDistill(text: String): Boolean {
-        val t = text.trim()
-        val fillers = listOf("嗯", "呃", "那个", "就是", "然后", "啊")
-        val fillerKinds = fillers.count { t.contains(it) }
-        if (t.length >= 150) return true
-        return t.length >= 24 && fillerKinds >= 3
-    }
-
-    private fun distillLocal(raw: String): String {
-        val conn = URL("http://127.0.0.1:18090/v1/chat/completions").openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 800
-            conn.readTimeout = 1800
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content", DISTILL_SYSTEM))
-            messages.put(JSONObject().put("role", "user").put("content", "原话：" + raw))
-            val body = JSONObject().put("model", "qwen").put("messages", messages)
-                .put("temperature", 0.0).put("top_p", 0.9).put("max_tokens", 64).put("stream", false).toString()
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) return raw
-            val resp = JSONObject(conn.inputStream.use { it.bufferedReader().readText() })
-            var out = resp.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
-            out = out.replace("\n", " ").replace("原话整理后：", "").trim().trim('"', '“', '”')
-            out = fixName(out)
-            if (out.length < 2 || out.length > raw.length + 20) return raw
-            return out
-        } catch (e: Throwable) {
-            Log.e(TAG, "local distill failed", e)
-            return raw
-        } finally {
-            conn.disconnect()
-        }
     }
 
     private fun startListening() {
@@ -2686,8 +2769,7 @@ class VoiceActivity : Activity() {
                         }
                     } else {
                         pendingUtterance = ""
-                        ui.post { transcriptView.setText("你：" + combined) }
-                        askXiaoyi(combined)
+                        ui.post { handleRecognized(combined, autoSend = true) }
                     }
                 }
             } catch (e: Throwable) {
@@ -2742,83 +2824,15 @@ class VoiceActivity : Activity() {
         }
     }
 
-    private fun askXiaoyi(text: String, fromDraft: Boolean = false) {
-        ui.post {
-            setState("thinking")
-            statusView.text = "AI正在想…"
-            replyView.text = "AI：…"
-        }
-        val requestId = UUID.randomUUID().toString()
-        Thread {
-            val started = System.currentTimeMillis()
-            try {
-                val payload = JSONObject().put("text", text).put("requestId", requestId).toString()
-                val accepted = httpPost(bridgeBase + "/voice/text", payload)
-                Log.i(TAG, "bridge accepted: " + accepted)
-                if (accepted == null) {
-                    ui.post {
-                        setState("ready")
-                        statusView.text = "电脑端的桥接还没开。先点一下可重试。"
-                    }
-                    return@Thread
-                }
-                if (fromDraft) ui.post {
-                    sentTranscriptBaseline = textInTranscriptForSend()
-                    updateChatInputControls()
-                }
-                // No deadline: keep polling until a reply/error arrives or the user leaves this screen.
-                while (!activityExiting) {
-                    try {
-                        val enc = URLEncoder.encode(requestId, "UTF-8")
-                        val raw = httpGet(bridgeBase + "/voice/reply?requestId=" + enc)
-                        if (raw != null) {
-                            val obj = JSONObject(raw)
-                            when (obj.optString("state")) {
-                                "partial" -> {
-                                    val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
-                                }
-                                "done" -> {
-                                    val reply = obj.optString("reply").trim()
-                                    Log.i(TAG, "reply after " + (System.currentTimeMillis() - started) + " ms, len=" + reply.length)
-                                    ui.post {
-                                        if (!fromDraft) transcriptView.setText("你：" + text)
-                                        replyView.text = "AI：" + cleanReplyForDisplay(reply)
-                                        setState("speaking")
-                                        statusView.text = "AI正在回答…"
-                                    }
-                                    speakReply(reply)
-                                    ui.post {
-                                        setState("ready")
-                                        statusView.text = "说完了。点一下按钮，继续跟我说。"
-                                    }
-                                    return@Thread
-                                }
-                                "error" -> {
-                                    val replyError = obj.optString("error", "未知错误")
-                                    Log.w(TAG, "bridge returned error for reply: " + replyError)
-                                    ui.post {
-                                        setState("ready")
-                                        statusView.text = "没等到回复：" + replyError
-                                    }
-                                    return@Thread
-                                }
-                            }
-                        }
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "reply poll failed, still waiting: " + (e.message ?: e.javaClass.simpleName))
-                    }
-                    Thread.sleep(120)
-                }
-                Log.i(TAG, "stopped waiting for reply because activity exited")
-            } catch (e: Throwable) {
-                Log.e(TAG, "ask failed", e)
-                if (!activityExiting) ui.post {
-                    setState("ready")
-                    statusView.text = "电脑端没有回应：" + (e.message ?: e.javaClass.simpleName)
-                }
-            }
-        }.start()
+    private fun stopSpeaking() {
+        if (state != "speaking") return
+        ttsSpeakGen += 1
+        ttsActiveUtterance = ""
+        try { systemTts?.stop() } catch (e: Throwable) {}
+        setState("ready")
+        statusView.setTextColor(WARM)
+        statusView.text = "已停止朗读。可以继续说，或编辑上面的文字再发。"
+        updateChatInputControls()
     }
 
     private fun speakReply(reply: String) {
@@ -2869,35 +2883,15 @@ class VoiceActivity : Activity() {
         }
     }
 
-    private fun httpPost(url: String, body: String): String? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 2500
-            conn.readTimeout = 8000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (bridgeToken.isNotEmpty()) conn.setRequestProperty("X-Xiaoyi-Token", bridgeToken)
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                Log.w(TAG, "POST " + url + " -> " + code)
-                return null
-            }
-            return conn.inputStream.use { it.bufferedReader().readText() }
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     private fun httpGet(url: String): String? {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = openBridgeConnection(url)
         try {
             conn.requestMethod = "GET"
             conn.connectTimeout = 2500
             conn.readTimeout = 8000
             if (bridgeToken.isNotEmpty()) conn.setRequestProperty("X-Xiaoyi-Token", bridgeToken)
             val code = conn.responseCode
+            verifyBridgePin(conn)
             if (code !in 200..299) return null
             return conn.inputStream.use { it.bufferedReader().readText() }
         } finally {
