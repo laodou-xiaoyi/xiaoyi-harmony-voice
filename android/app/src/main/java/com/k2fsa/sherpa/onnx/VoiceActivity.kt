@@ -73,6 +73,8 @@ class VoiceActivity : Activity() {
         private const val BRIDGE_HOST = "192.168.31.64"
         private const val BRIDGE_SPKI_PIN = "avpOvUTB08EfhiL7+h02QfgV94pDxxzzUXZlTfCNdtM="
         private const val REPLY_TIMEOUT_MS = 430000L
+        private const val DEFAULT_PHOTO_PROMPT = "请看这张图片，简短回答。"
+        private const val DEFAULT_FILE_PROMPT = "请看这个文件，简短回答。"
         private const val SAMPLE_RATE = 16000
         private const val GREEN = 0xFF68ECC4.toInt()
         private const val INK = 0xFF0B1816.toInt()
@@ -131,6 +133,10 @@ class VoiceActivity : Activity() {
     private var dictationAudio: AudioRecord? = null
     private val dictationText = StringBuilder()
     private var filePickerActive = false
+    private var pendingPhoto: ByteArray? = null
+    private var pendingPhotoFacing = "back"
+    private var pendingFileUri: Uri? = null
+    private var pendingFileName = ""
     private var imeVisible = false
     private var returningFromUsb = false
     private var chatFollowBottom = true
@@ -403,9 +409,6 @@ class VoiceActivity : Activity() {
         val modeRow = LinearLayout(this)
         modeRow.orientation = LinearLayout.HORIZONTAL
         modeRow.gravity = Gravity.CENTER_VERTICAL
-        modeRow.setBackgroundColor(Color.rgb(16, 38, 34))
-        modeRow.setPadding(dp(5), dp(5), dp(5), dp(5))
-        modeRow.background = rounded(Color.rgb(16, 38, 34), 16)
 
         val aiModeButton = Button(this)
         aiModeButton.text = "AI 语音助手"
@@ -413,7 +416,7 @@ class VoiceActivity : Activity() {
         aiModeButton.isAllCaps = false
         aiModeButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         aiModeButton.setTextColor(INK)
-        aiModeButton.background = rounded(GREEN, 12)
+        XiaoyiUi.applyRaised(aiModeButton, XiaoyiUi.Mint, 12, 4)
         modeRow.addView(aiModeButton, LinearLayout.LayoutParams(0, dp(40), 1f))
 
         val usbModeButton = Button(this)
@@ -422,7 +425,7 @@ class VoiceActivity : Activity() {
         usbModeButton.isAllCaps = false
         usbModeButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         usbModeButton.setTextColor(GREEN)
-        usbModeButton.background = rounded(Color.rgb(16, 38, 34), 12)
+        XiaoyiUi.applyRaised(usbModeButton, XiaoyiUi.Inactive, 12, 3)
         val usbLp = LinearLayout.LayoutParams(0, dp(40), 1f)
         usbLp.leftMargin = dp(6)
         modeRow.addView(usbModeButton, usbLp)
@@ -556,7 +559,7 @@ class VoiceActivity : Activity() {
         mainButton.isAllCaps = false
         mainButton.setTextColor(INK)
         mainButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        mainButton.background = rounded(GREEN, 28)
+        XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Mint, 28, 6)
         mainButton.setOnClickListener { onMainClick() }
 
         clearButton = Button(this)
@@ -565,7 +568,7 @@ class VoiceActivity : Activity() {
         clearButton.isAllCaps = false
         clearButton.setTextColor(Color.rgb(255, 217, 222))
         clearButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        clearButton.background = rounded(Color.rgb(90, 47, 53), 24)
+        XiaoyiUi.applyRaised(clearButton, XiaoyiUi.Red, 24, 4)
         clearButton.setOnClickListener { onClearClick() }
         clearButton.visibility = View.GONE
         val clearLp = LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.MATCH_PARENT)
@@ -582,24 +585,36 @@ class VoiceActivity : Activity() {
         cameraButton.textSize = 15f
         cameraButton.isAllCaps = false
         cameraButton.setTextColor(GREEN)
-        cameraButton.background = rounded(SURFACE, 22)
-        cameraButton.setOnClickListener { onCameraClick() }
+        XiaoyiUi.applyRaised(cameraButton, XiaoyiUi.Dark, 22, 3)
+        cameraButton.setOnClickListener { if (pendingFileUri != null) pickFileForXiaoyi() else onCameraClick() }
 
         fileButton = Button(this)
         fileButton.text = "选文件发给AI"
         fileButton.textSize = 14f
         fileButton.isAllCaps = false
         fileButton.setTextColor(GREEN)
-        fileButton.background = rounded(SURFACE, 22)
-        fileButton.setOnClickListener { pickFileForXiaoyi() }
+        XiaoyiUi.applyRaised(fileButton, XiaoyiUi.Dark, 22, 3)
+        fileButton.setOnClickListener {
+            when {
+                pendingPhoto != null -> sendPendingPhoto()
+                pendingFileUri != null -> sendPendingFile()
+                else -> pickFileForXiaoyi()
+            }
+        }
 
         liveButton = Button(this)
         liveButton.text = "实时听写"
         liveButton.textSize = 15f
         liveButton.isAllCaps = false
         liveButton.setTextColor(WARM)
-        liveButton.background = rounded(SURFACE, 22)
-        liveButton.setOnClickListener { startExplicitLiveDictation() }
+        XiaoyiUi.applyRaised(liveButton, XiaoyiUi.WarmDark, 22, 3)
+        liveButton.setOnClickListener {
+            when {
+                pendingPhoto != null -> cancelPendingPhoto()
+                pendingFileUri != null -> cancelPendingFile()
+                else -> startExplicitLiveDictation()
+            }
+        }
 
         attachRow = LinearLayout(this)
         attachRow.orientation = LinearLayout.HORIZONTAL
@@ -642,6 +657,12 @@ class VoiceActivity : Activity() {
         return root
     }
 
+    private fun pendingAttachmentKind(): String = when {
+        pendingPhoto != null -> "照片"
+        pendingFileUri != null -> "文件"
+        else -> ""
+    }
+
     private fun setState(s: String) {
         state = s
         statusView.setTextColor(TEXT)
@@ -651,7 +672,7 @@ class VoiceActivity : Activity() {
                 statusView.text = "正在加载本地语音模型…"
                 mainButton.text = "正在准备…"
                 mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Off, 28, 2)
                 mainButton.setTextColor(OFF_TEXT)
             }
             "ready" -> {
@@ -661,67 +682,70 @@ class VoiceActivity : Activity() {
                     else -> "点一下，开始说话"
                 }
                 mainButton.isEnabled = true
-                mainButton.background = rounded(GREEN, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Mint, 28, 6)
                 mainButton.setTextColor(INK)
             }
             "probing" -> {
                 mainButton.text = "正在确认电脑光标框…"
                 mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Off, 28, 2)
                 mainButton.setTextColor(OFF_TEXT)
             }
             "listening" -> {
                 statusView.text = "我在听，你直接说。"
                 mainButton.text = "暂停聆听"
                 mainButton.isEnabled = true
-                mainButton.background = rounded(WARM, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Warm, 28, 6)
                 mainButton.setTextColor(INK)
             }
             "recording" -> {
+                val kind = pendingAttachmentKind()
                 statusView.text = if (streamVoiceLive) {
                     "实时听写中 · 边说边写，不自动发送。勿在电脑里移动光标，点“停止听写”结束。"
+                } else if (kind.isNotEmpty()) {
+                    "正在听" + kind + "要求，说完先停下来让你检查。"
                 } else {
                     "正在听…说完点“说完，发送”直接发出；想改就点文字。"
                 }
-                mainButton.text = if (streamVoiceLive) "停止听写" else "说完，发送"
+                mainButton.text = if (streamVoiceLive) "停止听写" else if (kind.isNotEmpty()) "说完了" else "说完，发送"
                 mainButton.isEnabled = true
-                mainButton.background = rounded(WARM, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Warm, 28, 6)
                 mainButton.setTextColor(INK)
             }
             "recognizing" -> {
                 mainButton.text = if (streamVoiceLive) "正在完成听写…" else "正在识别…"
                 mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Off, 28, 2)
                 mainButton.setTextColor(OFF_TEXT)
             }
             "dictating" -> {
                 mainButton.text = "● 正在听写 · 点此结束"
                 mainButton.isEnabled = true
-                mainButton.background = rounded(WARM, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Warm, 28, 6)
                 mainButton.setTextColor(INK)
             }
             "sending" -> {
                 mainButton.text = "正在写入电脑…"
                 mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Off, 28, 2)
                 mainButton.setTextColor(OFF_TEXT)
             }
             "thinking" -> {
                 mainButton.text = "AI正在想…"
                 mainButton.isEnabled = false
-                mainButton.background = rounded(OFF, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Off, 28, 2)
                 mainButton.setTextColor(OFF_TEXT)
             }
             "speaking" -> {
                 mainButton.text = "停止朗读（点此打断）"
                 mainButton.isEnabled = true
-                mainButton.background = rounded(WARM, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Warm, 28, 6)
                 mainButton.setTextColor(INK)
             }
             "error" -> {
                 mainButton.text = "重新加载模型"
                 mainButton.isEnabled = true
-                mainButton.background = rounded(WARM, 28)
+                XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Warm, 28, 6)
                 mainButton.setTextColor(INK)
             }
         }
@@ -746,7 +770,7 @@ class VoiceActivity : Activity() {
             modeButton.text = "去向：AI聊天 ›"
             modeButton.setTextColor(MUTED)
         }
-        modeButton.background = roundedStroke(SURFACE, BORDER, 24)
+        XiaoyiUi.applyRaised(modeButton, XiaoyiUi.Dark, 24, 3)
     }
 
     private fun applyModeVisibility() {
@@ -807,11 +831,36 @@ class VoiceActivity : Activity() {
         transcriptView.isFocusable = canEditTranscript
         transcriptView.isFocusableInTouchMode = canEditTranscript
         transcriptView.isCursorVisible = canEditTranscript
-        fileButton.isEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
+        val hasPhoto = pendingPhoto != null
+        val hasFile = pendingFileUri != null
+        val hasAttachment = hasPhoto || hasFile
+        val attachEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
+        fileButton.isEnabled = attachEnabled
         fileButton.alpha = if (fileButton.isEnabled) 1f else 0.4f
         if (::liveButton.isInitialized) {
-            liveButton.isEnabled = state == "ready" && !dictationMode && !liveSyncActive && !filePickerActive
+            liveButton.isEnabled = attachEnabled
             liveButton.alpha = if (liveButton.isEnabled) 1f else 0.4f
+            liveButton.text = when {
+                hasPhoto -> "取消照片"
+                hasFile -> "取消文件"
+                else -> "实时听写"
+            }
+        }
+        if (::cameraButton.isInitialized) {
+            cameraButton.isEnabled = attachEnabled
+            cameraButton.alpha = if (attachEnabled) 1f else 0.4f
+            cameraButton.text = when {
+                hasPhoto -> "重拍"
+                hasFile -> "重新选文件"
+                else -> "拍照给AI"
+            }
+        }
+        fileButton.text = if (hasAttachment) "直接发送" else "选文件发给AI"
+        transcriptView.hint = when {
+            liveSyncActive -> "实时听写的文字会显示在这里，可修改…"
+            hasFile -> "文件已选好，说或输入你想查什么…"
+            hasPhoto -> "照片已拍好，说或输入你想查什么…"
+            else -> "说的话显示在这里，可修改…"
         }
         if (::attachRow.isInitialized) attachRow.visibility = if (ready && !liveSyncActive) View.VISIBLE else View.GONE
         val hasDraft = hasUnsentTranscript()
@@ -824,8 +873,12 @@ class VoiceActivity : Activity() {
             mainButton.text = when {
                 dictationMode -> "开始听写"
                 liveSyncActive -> "继续听写"
-                hasDraft -> "发送"
-                else -> "点一下，开始说话"
+                hasDraft -> if (hasAttachment) "发送" + (if (hasPhoto) "照片" else "文件") + " + 说明" else "发送"
+                else -> when {
+                    hasPhoto -> "点一下，说照片要求"
+                    hasFile -> "点一下，说文件要求"
+                    else -> "点一下，开始说话"
+                }
             }
         }
         if (::modeButton.isInitialized) {
@@ -950,7 +1003,11 @@ class VoiceActivity : Activity() {
             returningFromUsb = false
             if (state != "ready") setState("ready")
             statusView.setTextColor(TEXT)
-            statusView.text = "已返回 AI 语音助手 · 点一下开始说话"
+            statusView.text = when {
+                pendingPhoto != null -> "照片已拍好 · 请说或输入你想让小逸看什么，再点发送"
+                pendingFileUri != null -> "文件已选好 · 请说或输入你想让小逸看什么，再点发送"
+                else -> "已返回 AI 语音助手 · 点一下开始说话"
+            }
             updateChatInputControls()
         }
     }
@@ -997,25 +1054,112 @@ class VoiceActivity : Activity() {
             if (resultCode != RESULT_OK || uri == null) {
                 if (state == "ready" && !dictationMode) {
                     statusView.setTextColor(TEXT)
-                    statusView.text = "已取消选文件，没有发送。"
+                    statusView.text = if (pendingFileUri != null) "继续用刚才选好的文件，还没发送" else "已取消选文件，没有发送。"
                 }
                 return
             }
-            sendSelectedFile(uri)
+            stageFile(uri)
             return
         }
-        if (requestCode == REQ_CAMERA_ACTIVITY && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQ_CAMERA_ACTIVITY) {
+            if (resultCode != RESULT_OK || data == null) {
+                if (state == "ready" && !dictationMode) {
+                    statusView.setTextColor(TEXT)
+                    statusView.text = if (pendingPhoto != null) "继续用刚拍好的照片，还没发送" else "拍照取消了"
+                }
+                return
+            }
             val path = data.getStringExtra(CameraActivity.EXTRA_PATH) ?: return
             val face = data.getStringExtra(CameraActivity.EXTRA_FACING) ?: "back"
             val bytes = try { File(path).readBytes() } catch (e: Throwable) {
                 Log.e(TAG, "read camera photo failed", e)
+                statusView.setTextColor(WARM)
                 statusView.text = "照片读不出来。"
                 return
             }
             val degrees = data.getIntExtra(CameraActivity.EXTRA_ORIENTATION, if (face == "front") 270 else 90)
             val upright = rotateJpeg(bytes, degrees)
-            sendPhoto(upright, face)
+            stagePhoto(upright, face)
         }
+    }
+
+    private fun stagePhoto(jpeg: ByteArray, facing: String) {
+        val keepDraft = hasUnsentTranscript()
+        pendingPhoto = jpeg
+        pendingPhotoFacing = facing
+        pendingFileUri = null
+        pendingFileName = ""
+        if (!keepDraft) {
+            suppressLiveWatcher = true
+            try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+            sentTranscriptBaseline = ""
+        }
+        replyPollGen += 1
+        replyVisible = false
+        replyView.text = "AI：…"
+        setState("ready")
+        statusView.setTextColor(TEXT)
+        statusView.text = if (keepDraft && textInTranscriptForSend().isNotEmpty())
+            "照片已拍好 · 可修改说明，改好点“发送照片 + 说明”"
+        else
+            "照片已拍好 · 请说或输入你想让小逸看什么，再点发送"
+        applyModeVisibility()
+        updateChatInputControls()
+    }
+
+    private fun cancelPendingPhoto() {
+        if (state != "ready" || pendingPhoto == null) return
+        pendingPhoto = null
+        pendingPhotoFacing = "back"
+        statusView.setTextColor(TEXT)
+        statusView.text = if (hasUnsentTranscript()) "已取消照片，文字还在，可继续改或发送" else "已取消这张照片，没有发送"
+        updateChatInputControls()
+    }
+
+    private fun stageFile(uri: Uri) {
+        val meta = fileMeta(uri)
+        val name = meta.first
+        val size = meta.second
+        if (size > MAX_FILE_BYTES) {
+            statusView.setTextColor(WARM)
+            statusView.text = "文件太大（最大60MB），没有选入。"
+            return
+        }
+        if (size == 0L) {
+            statusView.setTextColor(WARM)
+            statusView.text = "这个文件是空的，没有选入。"
+            return
+        }
+        val keepDraft = hasUnsentTranscript()
+        pendingFileUri = uri
+        pendingFileName = name
+        pendingPhoto = null
+        pendingPhotoFacing = "back"
+        if (!keepDraft) {
+            suppressLiveWatcher = true
+            try { transcriptView.setText("") } finally { suppressLiveWatcher = false }
+            sentTranscriptBaseline = ""
+        }
+        replyPollGen += 1
+        replyVisible = false
+        replyView.text = "AI：…"
+        setState("ready")
+        statusView.setTextColor(TEXT)
+        statusView.text = if (keepDraft && textInTranscriptForSend().isNotEmpty())
+            "文件已选好 · 可修改说明，改好点“发送文件 + 说明”"
+        else
+            "文件已选好 · 请说或输入你想让小逸看什么，再点发送"
+        applyModeVisibility()
+        updateChatInputControls()
+    }
+
+    private fun cancelPendingFile() {
+        if (state != "ready" || pendingFileUri == null) return
+        pendingFileUri = null
+        pendingFileName = ""
+        statusView.setTextColor(TEXT)
+        statusView.text = if (hasUnsentTranscript()) "已取消文件，文字还在，可继续改或发送" else "已取消这个文件，没有发送"
+        updateChatInputControls()
     }
 
 
@@ -1057,101 +1201,78 @@ class VoiceActivity : Activity() {
         return Pair(name.take(120), size)
     }
 
-    private fun sendSelectedFile(uri: Uri) {
-        if (state != "ready" || dictationMode || liveSyncActive) return
-        val meta = fileMeta(uri)
-        val name = meta.first
-        val size = meta.second
-        if (size > MAX_FILE_BYTES) {
-            statusView.setTextColor(WARM)
-            statusView.text = "文件太大（最大60MB），没有发送。"
-            return
-        }
-        if (size == 0L) {
-            statusView.setTextColor(WARM)
-            statusView.text = "这个文件是空的，没有发送。"
-            return
-        }
-        setState("thinking")
-        statusView.text = "正在发送文件给AI…"
-        transcriptView.setText("你：[文件] " + name)
+    private fun sendPendingFile() {
+        if (state != "ready" || dictationMode || liveSyncActive || draftSending) return
+        val uri = pendingFileUri ?: return
+        val name = pendingFileName.ifBlank { "file.bin" }
+        val rawPrompt = textInTranscriptForSend().ifBlank { DEFAULT_FILE_PROMPT }
+        val filePrompt = rawPrompt.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(500).ifBlank { DEFAULT_FILE_PROMPT }
+        draftSending = true
+        replyPollGen += 1
+        replyVisible = false
         replyView.text = "AI：…"
+        setState("thinking")
+        statusView.setTextColor(TEXT)
+        statusView.text = "正在发送文件给AI…"
+        suppressLiveWatcher = true
+        try { transcriptView.setText("你：[文件] " + name + " " + filePrompt) } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        applyModeVisibility()
+        updateChatInputControls()
         val requestId = UUID.randomUUID().toString()
         Thread {
-            val started = System.currentTimeMillis()
-            val deadline = started + REPLY_TIMEOUT_MS
             try {
-                val enc = URLEncoder.encode(requestId, "UTF-8")
-                val reply = httpPostFile(uri, name, requestId)
+                val reply = httpPostFile(uri, name, requestId, filePrompt)
+                val obj = try { JSONObject(reply.body) } catch (e: Throwable) { JSONObject() }
                 if (reply.code !in 200..299) {
-                    val eobj = try { JSONObject(reply.body) } catch (e: Throwable) { JSONObject() }
-                    val err = eobj.optString("error").ifBlank { "HTTP " + reply.code }
+                    val err = obj.optString("error").ifBlank { "HTTP " + reply.code }
                     Log.w(TAG, "file upload rejected requestId=" + requestId + " status=" + reply.code)
-                    ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "文件发送失败：" + err }
+                    if (!activityExiting) ui.post { restorePendingFileFailure("文件发送失败：" + err, filePrompt) }
                     return@Thread
                 }
-                val aobj = try { JSONObject(reply.body) } catch (e: Throwable) { JSONObject() }
-                if (aobj.optString("state") != "pending") {
+                if (obj.optString("state") != "pending") {
                     Log.w(TAG, "file upload unexpected reply requestId=" + requestId)
-                    ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "文件发送失败：电脑端没有接住。" }
+                    if (!activityExiting) ui.post { restorePendingFileFailure("文件发送失败：电脑端没有接住。", filePrompt) }
                     return@Thread
                 }
-                Log.i(TAG, "file accepted requestId=" + requestId + " ms=" + (System.currentTimeMillis() - started))
-                ui.post { statusView.text = "文件已送达，AI正在看…" }
-                while (!activityExiting) {
-                    if (System.currentTimeMillis() >= deadline) {
-                        ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看。" }
-                        return@Thread
-                    }
-                    try {
-                        val raw = httpGet(bridgeBase + "/voice/dictate/reply?requestId=" + enc)
-                        if (raw != null) {
-                            val obj = JSONObject(raw)
-                            when (obj.optString("state")) {
-                                "partial" -> {
-                                    val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
-                                }
-                                "done" -> {
-                                    val answer = obj.optString("reply").trim()
-                                    Log.i(TAG, "file reply after " + (System.currentTimeMillis() - started) + " ms, len=" + answer.length)
-                                    ui.post {
-                                        replyVisible = true
-                                        replyView.text = "AI：" + cleanReplyForDisplay(answer)
-                                        statusView.setTextColor(TEXT)
-                                        statusView.text = "文件送达，AI正在回答…"
-                                        applyModeVisibility()
-                                        updateChatInputControls()
-                                        speakReply(answer)
-                                    }
-                                    return@Thread
-                                }
-                                "error", "timeout" -> {
-                                    val replyError = obj.optString("error", "未知错误")
-                                    Log.w(TAG, "file reply error " + replyError)
-                                    ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "文件发送失败：" + replyError }
-                                    return@Thread
-                                }
-                            }
-                        }
-                    } catch (e: Throwable) { Log.w(TAG, "file reply poll failed: " + (e.message ?: e.javaClass.simpleName)) }
-                    Thread.sleep(120)
+                if (activityExiting) return@Thread
+                ui.post {
+                    if (pendingFileUri === uri) { pendingFileUri = null; pendingFileName = "" }
+                    draftSending = false
+                    sentTranscriptBaseline = textInTranscriptForSend()
+                    replyVisible = true
+                    replyView.text = "AI：正在回复…"
+                    statusView.setTextColor(TEXT)
+                    statusView.text = "文件已送达，AI正在看…"
+                    applyModeVisibility()
+                    updateChatInputControls()
+                    startReplyPoll(requestId, "AI")
                 }
-                Log.i(TAG, "stopped waiting for file reply because activity exited")
             } catch (e: Throwable) {
                 Log.e(TAG, "send file failed", e)
                 if (!activityExiting) ui.post {
-                    setState("ready")
-                    statusView.setTextColor(WARM)
                     val em = e.message ?: ""
-                    statusView.text = if (em.startsWith("文件太大")) em else "文件发送失败：" + (if (em.isNotBlank()) em else e.javaClass.simpleName)
+                    val msg = if (em.startsWith("文件太大")) em else "文件发送失败：" + (if (em.isNotBlank()) em else e.javaClass.simpleName)
+                    restorePendingFileFailure(msg, filePrompt)
                 }
             }
         }.start()
     }
 
-    private fun httpPostFile(uri: Uri, name: String, requestId: String): DictationReply {
-        val url = bridgeBase + "/voice/file?requestId=" + URLEncoder.encode(requestId, "UTF-8") + "&filename=" + URLEncoder.encode(name, "UTF-8")
+    private fun restorePendingFileFailure(message: String, prompt: String) {
+        if (activityExiting || state != "thinking") return
+        draftSending = false
+        setState("ready")
+        statusView.setTextColor(WARM)
+        statusView.text = message
+        suppressLiveWatcher = true
+        try { transcriptView.setText("你：" + prompt) } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        updateChatInputControls()
+    }
+
+    private fun httpPostFile(uri: Uri, name: String, requestId: String, prompt: String): DictationReply {
+        val url = bridgeBase + "/voice/file?requestId=" + URLEncoder.encode(requestId, "UTF-8") + "&filename=" + URLEncoder.encode(name, "UTF-8") + "&prompt=" + URLEncoder.encode(prompt, "UTF-8")
         val conn = openBridgeConnection(url)
         try {
             conn.requestMethod = "POST"
@@ -1229,7 +1350,11 @@ class VoiceActivity : Activity() {
         chatScrollView.post { chatScrollView.scrollTo(0, 0) }
         setState("ready")
         statusView.setTextColor(TEXT)
-        statusView.text = "已清除，没有发送。"
+        statusView.text = when {
+            pendingPhoto != null -> "文字已清除，照片还在，请说或输入你要问的。"
+            pendingFileUri != null -> "文字已清除，文件还在，请说或输入你要问的。"
+            else -> "已清除，没有发送。"
+        }
     }
 
     private fun clearDraft() {
@@ -1247,11 +1372,17 @@ class VoiceActivity : Activity() {
         chatFollowBottom = true
         chatScrollView.post { chatScrollView.scrollTo(0, 0) }
         statusView.setTextColor(TEXT)
-        statusView.text = "已清除。可以重新输入，或直接说话。"
+        statusView.text = when {
+            pendingPhoto != null -> "照片已拍好 · 请说或输入你想让小逸看什么，再点发送"
+            pendingFileUri != null -> "文件已选好 · 请说或输入你想让小逸看什么，再点发送"
+            else -> "已清除。可以重新输入，或直接说话。"
+        }
     }
 
     private fun sendDraftText() {
         if (state != "ready" || dictationMode || liveSyncActive || draftSending) return
+        if (pendingPhoto != null) { sendPendingPhoto(); return }
+        if (pendingFileUri != null) { sendPendingFile(); return }
         val text = textInTranscriptForSend()
         if (text.isEmpty()) {
             statusView.setTextColor(WARM)
@@ -1480,81 +1611,72 @@ class VoiceActivity : Activity() {
         }.start()
     }
 
-    private fun sendPhoto(jpeg: ByteArray, facing: String) {
+    private fun sendPendingPhoto() {
+        if (state != "ready" || dictationMode || liveSyncActive || draftSending) return
+        val jpeg = pendingPhoto ?: return
+        val facing = pendingPhotoFacing
+        val rawPrompt = textInTranscriptForSend().ifBlank { DEFAULT_PHOTO_PROMPT }
+        val photoPrompt = rawPrompt.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(500).ifBlank { DEFAULT_PHOTO_PROMPT }
         val label = if (facing == "front") "前置" else "后置"
-        ui.post {
-            setState("thinking")
-            statusView.text = "AI正在看照片…"
-            transcriptView.setText("你：[用" + label + "摄像头拍了一张照片]")
-            replyView.text = "AI：…"
-        }
+        draftSending = true
+        replyPollGen += 1
+        replyVisible = false
+        replyView.text = "AI：…"
+        setState("thinking")
+        statusView.setTextColor(TEXT)
+        statusView.text = "正在发给AI看照片…"
+        suppressLiveWatcher = true
+        try { transcriptView.setText("你：[用" + label + "摄像头拍了一张照片] " + photoPrompt) } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        applyModeVisibility()
+        updateChatInputControls()
         val requestId = UUID.randomUUID().toString()
         Thread {
-            val started = System.currentTimeMillis()
-            val deadline = started + REPLY_TIMEOUT_MS
             try {
                 val enc = URLEncoder.encode(requestId, "UTF-8")
-                val accepted = httpPostImage(bridgeBase + "/voice/image?requestId=" + enc + "&camera=" + URLEncoder.encode(facing, "UTF-8"), jpeg)
+                val accepted = httpPostImage(bridgeBase + "/voice/image?requestId=" + enc + "&camera=" + URLEncoder.encode(facing, "UTF-8") + "&prompt=" + URLEncoder.encode(photoPrompt, "UTF-8"), jpeg)
                 Log.i(TAG, "photo upload accepted: " + accepted)
                 if (accepted == null) {
-                    ui.post { setState("ready"); statusView.text = "电脑端没有接收照片。可以再拍一张。" }
+                    if (!activityExiting) ui.post { restorePendingPhotoFailure("照片发送失败：电脑端没有接收照片。", photoPrompt) }
                     return@Thread
                 }
                 val aobj = try { JSONObject(accepted) } catch (e: Throwable) { JSONObject() }
                 if (aobj.optString("state") != "pending") {
-                    val err = aobj.optString("error").ifBlank { "电脑端没有接收照片。可以再拍一张。" }
+                    val err = aobj.optString("error").ifBlank { "电脑端没有接收照片。" }
                     Log.w(TAG, "photo upload rejected: " + err)
-                    ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "照片发送失败：" + err }
+                    if (!activityExiting) ui.post { restorePendingPhotoFailure("照片发送失败：" + err, photoPrompt) }
                     return@Thread
                 }
-                // No deadline: keep polling until a reply/error arrives or the user leaves this screen.
-                while (!activityExiting) {
-                    if (System.currentTimeMillis() >= deadline) {
-                        ui.post { setState("ready"); statusView.setTextColor(WARM); statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看。" }
-                        return@Thread
-                    }
-                    try {
-                        val raw = httpGet(bridgeBase + "/voice/dictate/reply?requestId=" + enc)
-                        if (raw != null) {
-                            val obj = JSONObject(raw)
-                            when (obj.optString("state")) {
-                                "partial" -> {
-                                    val partial = obj.optString("text")
-                                    if (partial.isNotBlank()) ui.post { replyView.text = "AI：" + cleanReplyForDisplay(partial) }
-                                }
-                                "done" -> {
-                                    val reply = obj.optString("reply").trim()
-                                    Log.i(TAG, "photo reply after " + (System.currentTimeMillis() - started) + " ms, len=" + reply.length)
-                                    ui.post {
-                                        replyVisible = true
-                                        replyView.text = "AI：" + cleanReplyForDisplay(reply)
-                                        statusView.setTextColor(TEXT)
-                                        statusView.text = "AI正在回答…"
-                                        applyModeVisibility()
-                                        updateChatInputControls()
-                                        speakReply(reply)
-                                    }
-                                    return@Thread
-                                }
-                                "error", "timeout" -> {
-                                    val replyError = obj.optString("error", "未知错误")
-                                    Log.w(TAG, "bridge returned error for photo reply: " + replyError)
-                                    ui.post { setState("ready"); statusView.text = "没等到照片回复：" + replyError }
-                                    return@Thread
-                                }
-                            }
-                        }
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "photo reply poll failed, still waiting: " + (e.message ?: e.javaClass.simpleName))
-                    }
-                    Thread.sleep(120)
+                if (activityExiting) return@Thread
+                ui.post {
+                    if (pendingPhoto === jpeg) pendingPhoto = null
+                    draftSending = false
+                    sentTranscriptBaseline = textInTranscriptForSend()
+                    replyVisible = true
+                    replyView.text = "AI：正在回复…"
+                    statusView.setTextColor(TEXT)
+                    statusView.text = "已发送到电脑 · 等AI回复…"
+                    applyModeVisibility()
+                    updateChatInputControls()
+                    startReplyPoll(requestId, "AI")
                 }
-                Log.i(TAG, "stopped waiting for photo reply because activity exited")
             } catch (e: Throwable) {
                 Log.e(TAG, "send photo failed", e)
-                if (!activityExiting) ui.post { setState("ready"); statusView.text = "照片发送失败：" + (e.message ?: e.javaClass.simpleName) }
+                if (!activityExiting) ui.post { restorePendingPhotoFailure("照片发送失败：" + (e.message ?: e.javaClass.simpleName), photoPrompt) }
             }
         }.start()
+    }
+
+    private fun restorePendingPhotoFailure(message: String, prompt: String) {
+        if (activityExiting || state != "thinking") return
+        draftSending = false
+        setState("ready")
+        statusView.setTextColor(WARM)
+        statusView.text = message
+        suppressLiveWatcher = true
+        try { transcriptView.setText("你：" + prompt) } finally { suppressLiveWatcher = false }
+        sentTranscriptBaseline = ""
+        updateChatInputControls()
     }
 
     private fun httpPostImage(url: String, bytes: ByteArray): String? {
@@ -2325,7 +2447,7 @@ class VoiceActivity : Activity() {
                     transcriptView.setText("")
                     sentTranscriptBaseline = ""
                     setState("ready")
-                    statusView.text = "没听清，再说一次吧。"
+                    statusView.text = if (pendingAttachmentKind().isNotEmpty()) "没听清，可以再说一次，或点“直接发送”。" else "没听清，再说一次吧。"
                 }
             } else {
                 Log.i(TAG, "streaming hypothesis final: " + finalText)
@@ -2369,9 +2491,9 @@ class VoiceActivity : Activity() {
             applyModeVisibility()
         } else {
             sentTranscriptBaseline = ""
-            val fixed = fixName(text)
-            transcriptView.setText(if (fixed.isEmpty()) "" else "你：" + fixed)
-            if (fixed.isNotEmpty()) {
+            val raw = text.trim()
+            transcriptView.setText(if (raw.isEmpty()) "" else "你：" + raw)
+            if (raw.isNotEmpty()) {
                 try { transcriptView.setSelection(transcriptView.text.length) } catch (e: Throwable) {}
             }
             statusView.text = "已停下，改好点“发送”。"
@@ -2492,7 +2614,7 @@ class VoiceActivity : Activity() {
                 if (text.isBlank()) {
                     ui.post {
                         setState("ready")
-                        statusView.text = "没听清，再说一次吧。"
+                        statusView.text = if (pendingAttachmentKind().isNotEmpty()) "没听清，可以再说一次，或点“直接发送”。" else "没听清，再说一次吧。"
                         transcriptView.setText("")
                     }
                 } else {
@@ -2512,8 +2634,8 @@ class VoiceActivity : Activity() {
         // autoSend=true is the "说完，发送" path: finalization is complete before this is called,
         // and we call sendDraftText from the same main-thread post exactly once. The text-tap freeze
         // path does NOT call this method (it shows an editable draft and waits for the user's send).
-        val fixed = fixName(text)
-        val combined = if (pendingUtterance.isEmpty()) fixed else pendingUtterance + "，" + fixed
+        val raw = text.trim()
+        val combined = if (pendingUtterance.isEmpty()) raw else pendingUtterance + "，" + raw
         pendingUtterance = ""
         val display = "你：" + combined
         Log.i(TAG, "recognized " + (if (autoSend) "auto-send after final" else "draft ready") + " chars=" + combined.length)
@@ -2522,9 +2644,14 @@ class VoiceActivity : Activity() {
             setState("ready")
             sentTranscriptBaseline = ""
             transcriptView.setText(display)
-            statusView.text = if (autoSend) "已说完，正在发送…" else "请检查上面的文字，可直接修改；确认后点“发送”。"
+            val kind = pendingAttachmentKind()
+            statusView.text = when {
+                kind.isNotEmpty() -> "文字已识别，可修改；改好点“发送" + kind + " + 说明”。"
+                autoSend -> "已说完，正在发送…"
+                else -> "请检查上面的文字，可直接修改；确认后点“发送”。"
+            }
             updateChatInputControls()
-            if (autoSend) sendDraftText()
+            if (autoSend && kind.isEmpty()) sendDraftText()
         }
     }
 
@@ -2777,14 +2904,6 @@ class VoiceActivity : Activity() {
                 ui.post { setState("ready"); statusView.text = "识别失败：" + (e.message ?: e.javaClass.simpleName) }
             }
         }.start()
-    }
-
-    private fun fixName(input: String): String {
-        var out = input
-        for (wrong in listOf("小易", "小叶", "小姨", "小艺", "小译", "晓易", "晓译", "小义", "小意", "小亿", "小毅", "小依")) {
-            out = out.replace(wrong, "AI")
-        }
-        return out
     }
 
     private fun looksIncomplete(text: String): Boolean {

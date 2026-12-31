@@ -18,6 +18,7 @@ const REPLY_TIMEOUT_MS: number = 430000;
 const PCM_RING_BYTES: number = 4 * 1024 * 1024;
 const ASR_MAX_AUDIO_MS: number = 60000;
 const ASR_ROTATE_AT_MS: number = 50000;
+const PHOTO_DEFAULT_PROMPT: string = '请看这张图片，简短回答。'; const FILE_DEFAULT_PROMPT: string = '请看这个文件，简短回答。';
 
 interface ReplyData {
   state?: string;
@@ -77,6 +78,8 @@ struct Index {
   @State ready: boolean = false;
   @State phase: string = 'init';
   @State liveSync: boolean = false;
+  @State hasPendingPhoto: boolean = false;
+  @State hasPendingFile: boolean = false;
   @State bridge: string = DEFAULT_BRIDGE;
   @State token: string = '';
   @State showSettings: boolean = false;
@@ -106,6 +109,7 @@ struct Index {
   private chatScroller: Scroller = new Scroller();
   private activeTtsRequestId: string = '';
   private sentTranscriptBaseline: string = '';
+  private pendingPhoto: ArrayBuffer | null = null; private pendingPhotoFacing: string = 'back'; private pendingFileBuf: ArrayBuffer | null = null; private pendingFileName: string = '';
   private liveSessionId: string = '';
   private liveBusy: boolean = false;
   private livePending: boolean = false;
@@ -125,7 +129,7 @@ struct Index {
     if (this.aiSuspended) {
       this.aiSuspended = false;
       if (this.ready && !this.listening && this.phase === 'ready') {
-        this.status = '已返回 AI 语音助手 · 点一下开始说话';
+        this.status = this.attachmentReadyStatus() || '已返回 AI 语音助手 · 点一下开始说话';
       }
     }
   }
@@ -480,11 +484,9 @@ struct Index {
         this.transcript = text;
         this.lastShownText = text;
         if (text) {
-          this.sendToBridge(text);
-        } else {
-          this.phase = 'ready';
-          this.status = '没听清，点一下再说';
-        }
+          if (this.pendingAttachmentKind()) { this.phase = 'editing'; this.status = '文字已识别，可修改；改好点“发送' + this.pendingAttachmentKind() + ' + 说明”'; }
+          else this.sendToBridge(text);
+        } else { this.phase = 'ready'; this.status = this.pendingAttachmentKind() ? '没听清，可以再说一次，或点“直接发送”' : '没听清，点一下再说'; }
       },
       onError: (sessionId: string, errorCode: number, errorMessage: string) => {
         if ((this.pageDisposed || this.aiSuspended) || sessionId !== this.sessionId) return;
@@ -709,13 +711,15 @@ struct Index {
       this.scheduleLiveSync(false);
       return;
     }
-    this.status = '已清除，重新说吧';
+    this.status = this.attachmentReadyStatus() || '已清除，重新说吧';
   }
 
   private sendEditedTranscript(): void {
     if (this.liveSync) return;
     if (this.phase !== 'editing' && this.phase !== 'ready') return;
     let text = this.transcript.trim();
+    if (this.hasPendingPhoto) { void this.sendPendingPhoto(); return; }
+    if (this.hasPendingFile) { void this.sendPendingFile(); return; }
     if (!text) { this.status = '没有可发送的文字，重新说吧'; return; }
     let raw = (this.phase === 'editing' && this.lastShownText && this.lastShownText !== text) ? this.lastShownText : '';
     this.transcript = text;
@@ -725,6 +729,19 @@ struct Index {
   private hasUnsentTranscript(): boolean {
     let cur = this.transcript.trim();
     return cur.length > 0 && cur !== this.sentTranscriptBaseline;
+  }
+
+  private pendingAttachmentKind(): string { return this.hasPendingPhoto ? '照片' : (this.hasPendingFile ? '文件' : ''); }
+  private attachmentReadyStatus(): string { return this.hasPendingPhoto ? '照片已拍好 · 请说或输入你想让小逸看什么，再点发送' : (this.hasPendingFile ? '文件已选好 · 请说或输入你想让小逸看什么，再点发送' : ''); }
+
+  private cancelPendingPhoto(): void {
+    this.pendingPhoto = null; this.hasPendingPhoto = false; this.phase = 'ready';
+    this.status = this.hasUnsentTranscript() ? '已取消照片，文字还在，可继续改或发送' : '已取消这张照片，没有发送';
+  }
+
+  private cancelPendingFile(): void {
+    this.pendingFileBuf = null; this.hasPendingFile = false; this.phase = 'ready';
+    this.status = this.hasUnsentTranscript() ? '已取消文件，文字还在，可继续改或发送' : '已取消这个文件，没有发送';
   }
 
   private canEditTranscript(): boolean {
@@ -744,6 +761,9 @@ struct Index {
       if (this.phase === 'recognizing') return '正在完成听写…';
       return '改好了，继续听写';
     }
+    if (this.pendingAttachmentKind() && this.phase === 'listening') return '说完了';
+    if (this.pendingAttachmentKind() && (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript()))) return '发送' + this.pendingAttachmentKind() + ' + 说明';
+    if (this.pendingAttachmentKind() && this.phase === 'ready') return '点一下，说' + this.pendingAttachmentKind() + '要求';
     if (this.phase === 'listening') return '说完，发送';
     if (this.phase === 'editing' || (this.phase === 'ready' && this.hasUnsentTranscript())) return '发送';
     if (this.phase === 'ready') return '点一下，开始说话';
@@ -1356,88 +1376,73 @@ struct Index {
   }
 
   private async pickFileAndSend(): Promise<void> {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.liveSync) return;
     try {
       let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      let opts = new picker.DocumentSelectOptions();
-      opts.maxSelectNumber = 1;
+      let opts = new picker.DocumentSelectOptions(); opts.maxSelectNumber = 1;
       let result: string[] = await new picker.DocumentViewPicker(ctx).select(opts);
-      if (!result || result.length === 0) { this.status = '没选文件'; return; }
+      if (!result || result.length === 0) { this.status = this.hasPendingFile ? '继续用刚才选好的文件，还没发送' : '没选文件'; return; }
       let uri = result[0];
-      let name = uri.split('/').pop() || 'file';
-      try { name = decodeURIComponent(name); } catch (e) {}
+      let name = uri.split('/').pop() || 'file'; try { name = decodeURIComponent(name); } catch (e) {}
       let buf = await this.readUriBuffer(uri, 60 * 1024 * 1024, '文件');
-      this.phase = 'thinking';
-      this.status = '正在发给小逸文件…';
-      this.transcript = '[文件] ' + name;
-      this.reply = '';
-      this.replySpeaker = 'AI';
-      let startedAt = Date.now();
-      let requestId = 'file-' + startedAt + '-' + (this.seq++);
-      let client = http.createHttp();
-      try {
-        let headers: Record<string, string> = { 'Content-Type': 'application/octet-stream', 'X-Xiaoyi-Token': this.token };
-        let postOpts: http.HttpRequestOptions = this.withTls(this.bridge, {
-          method: http.RequestMethod.POST,
-          header: headers,
-          extraData: buf,
-          expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 10000,
-          readTimeout: 60000
-        });
-        let res = await client.request(this.bridge + '/voice/file?requestId=' + encodeURIComponent(requestId) + '&filename=' + encodeURIComponent(name), postOpts);
-        if (res.responseCode !== 200) {
-          let raw = (typeof res.result === 'string') ? (res.result as string) : '';
-          this.status = '文件发送失败：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
-          this.phase = 'ready';
-          return;
-        }
-        this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
-        await this.pollReply(client, requestId, Date.now());
-      } finally { client.destroy(); }
+      let keepDraft = this.hasUnsentTranscript();
+      this.pendingFileBuf = buf; this.pendingFileName = name; this.hasPendingFile = true;
+      this.pendingPhoto = null; this.hasPendingPhoto = false; this.pendingPhotoFacing = 'back';
+      if (!keepDraft) { this.transcript = ''; this.sentTranscriptBaseline = ''; this.lastResult = ''; this.finalizedText = ''; }
+      this.reply = ''; this.replySpeaker = 'AI'; this.phase = 'ready';
+      this.status = keepDraft && this.transcript.trim() ? '文件已选好 · 可修改说明，改好点“发送文件 + 说明”' : '文件已选好 · 请说或输入你想让小逸看什么，再点发送';
     } catch (e) { let err = e as BusinessError; this.status = '选文件失败:' + err.code + ' ' + err.message; this.phase = 'ready'; }
   }
 
   private async takePhoto(facing: string): Promise<void> {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.liveSync) return;
     try {
       let ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      let profile: cameraPicker.PickerProfile = {
-        cameraPosition: facing === 'front' ? camera.CameraPosition.CAMERA_POSITION_FRONT : camera.CameraPosition.CAMERA_POSITION_BACK
-      };
+      let profile: cameraPicker.PickerProfile = { cameraPosition: facing === 'front' ? camera.CameraPosition.CAMERA_POSITION_FRONT : camera.CameraPosition.CAMERA_POSITION_BACK };
       let pr = await cameraPicker.pick(ctx, [cameraPicker.PickerMediaType.PHOTO], profile);
-      if (pr.resultCode !== 0 || !pr.resultUri) { this.status = '拍照取消了'; return; }
+      if (pr.resultCode !== 0 || !pr.resultUri) { this.status = this.hasPendingPhoto ? '继续用刚拍好的照片，还没发送' : '拍照取消了'; return; }
       let buf = await this.readUriBuffer(pr.resultUri, 16 * 1024 * 1024, '照片');
       if (!this.isJpeg(buf)) { this.status = '相机返回的不是 JPEG 格式，未发送。'; this.phase = 'ready'; return; }
-      this.phase = 'thinking';
-      this.status = '正在发给小逸看照片…';
-      this.transcript = '[拍了一张照片]';
-      this.reply = '';
-      this.replySpeaker = 'AI';
-      let startedAt = Date.now();
-      let requestId = 'photo-' + startedAt + '-' + (this.seq++);
-      let client = http.createHttp();
-      try {
-        let headers: Record<string, string> = { 'Content-Type': 'image/jpeg', 'X-Xiaoyi-Token': this.token };
-        let opts: http.HttpRequestOptions = this.withTls(this.bridge, {
-          method: http.RequestMethod.POST,
-          header: headers,
-          extraData: buf,
-          expectDataType: http.HttpDataType.STRING,
-          connectTimeout: 10000,
-          readTimeout: 30000
-        });
-        let res = await client.request(this.bridge + '/voice/image?requestId=' + encodeURIComponent(requestId) + '&camera=' + facing, opts);
-        if (res.responseCode !== 200) {
-          let raw = (typeof res.result === 'string') ? (res.result as string) : '';
-          this.status = '照片发送失败：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode);
-          this.phase = 'ready';
-          return;
-        }
-        this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
-        await this.pollReply(client, requestId, Date.now());
-      } finally { client.destroy(); }
+      let keepDraft = this.hasUnsentTranscript();
+      this.pendingPhoto = buf; this.pendingPhotoFacing = facing; this.hasPendingPhoto = true; this.pendingFileBuf = null; this.hasPendingFile = false;
+      if (!keepDraft) { this.transcript = ''; this.sentTranscriptBaseline = ''; this.lastResult = ''; this.finalizedText = ''; }
+      this.reply = ''; this.replySpeaker = 'AI'; this.phase = 'ready';
+      this.status = keepDraft && this.transcript.trim() ? '照片已拍好 · 可修改说明，改好点“发送照片 + 说明”' : '照片已拍好 · 请说或输入你想让小逸看什么，再点发送';
     } catch (e) { let err = e as BusinessError; this.status = '拍照失败:' + err.code + ' ' + err.message; this.phase = 'ready'; }
+  }
+
+  private async sendPendingPhoto(): Promise<void> {
+    if (!this.pendingPhoto || (this.phase !== 'ready' && this.phase !== 'editing')) return;
+    let rawPrompt = this.transcript.trim() || PHOTO_DEFAULT_PROMPT;
+    let prompt = rawPrompt.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500) || PHOTO_DEFAULT_PROMPT;
+    let photo: ArrayBuffer = this.pendingPhoto;
+    await this.sendAttachment('/voice/image', photo, 'image/jpeg', prompt, '[拍了一张照片] ' + prompt, '照片发送');
+  }
+
+  private async sendPendingFile(): Promise<void> {
+    if (!this.pendingFileBuf || (this.phase !== 'ready' && this.phase !== 'editing')) return;
+    let rawPrompt = this.transcript.trim() || FILE_DEFAULT_PROMPT;
+    let prompt = rawPrompt.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500) || FILE_DEFAULT_PROMPT;
+    let buf: ArrayBuffer = this.pendingFileBuf;
+    await this.sendAttachment('/voice/file', buf, 'application/octet-stream', prompt, '[文件] ' + this.pendingFileName + ' ' + prompt, '文件发送');
+  }
+
+  private async sendAttachment(pathBase: string, body: ArrayBuffer, contentType: string, prompt: string, caption: string, failLabel: string): Promise<void> {
+    let isImage = pathBase === '/voice/image';
+    this.phase = 'thinking'; this.transcript = caption; this.sentTranscriptBaseline = '';
+    this.status = '正在发给小逸看' + (isImage ? '照片' : '文件') + '…'; this.reply = ''; this.replySpeaker = 'AI';
+    let requestId = (isImage ? 'photo-' : 'file-') + Date.now() + '-' + (this.seq++);
+    let client = http.createHttp();
+    try {
+      let opts: http.HttpRequestOptions = this.withTls(this.bridge, { method: http.RequestMethod.POST, header: { 'Content-Type': contentType, 'X-Xiaoyi-Token': this.token }, extraData: body, expectDataType: http.HttpDataType.STRING, connectTimeout: 10000, readTimeout: 60000 });
+      let suffix = isImage ? '&camera=' + this.pendingPhotoFacing : '&filename=' + encodeURIComponent(this.pendingFileName);
+      let res = await client.request(this.bridge + pathBase + '?requestId=' + encodeURIComponent(requestId) + suffix + '&prompt=' + encodeURIComponent(prompt), opts);
+      if (res.responseCode !== 200) { let raw = (typeof res.result === 'string') ? (res.result as string) : ''; this.phase = 'ready'; this.transcript = prompt; this.sentTranscriptBaseline = ''; this.status = failLabel + '失败：' + this.errorFromBody(raw, '电脑返回 ' + res.responseCode); return; }
+      this.pendingPhoto = null; this.hasPendingPhoto = false; this.pendingFileBuf = null; this.hasPendingFile = false;
+      this.sentTranscriptBaseline = caption;
+      this.status = '已发送到电脑 · 等' + this.replySpeaker + '回复…';
+      await this.pollReply(client, requestId, Date.now());
+    } catch (e) { let err = e as BusinessError; this.phase = 'ready'; this.transcript = prompt; this.sentTranscriptBaseline = ''; this.status = failLabel + '失败：' + err.code + ' ' + err.message; } finally { client.destroy(); }
   }
 
   // ---------- TTS：数字转中文 ----------
@@ -1518,12 +1523,12 @@ struct Index {
         .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
         .onChange((v: string) => { this.setToken = v; })
       Text(this.status).fontSize(14).fontColor('#ECF5F2').width('90%')
-      Button('测试连接').fontSize(17).height(48).width('90%').backgroundColor('#164038').fontColor('#C3EFE4')
+      Button('测试连接').fontSize(17).height(48).width('90%').linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
         .onClick(() => { this.testBridgeSettings(); })
       Row({ space: 10 }) {
-        Button('取消').fontSize(18).height(52).layoutWeight(1).backgroundColor('#164038').fontColor('#C3EFE4')
+        Button('取消').fontSize(18).height(52).layoutWeight(1).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
           .onClick(() => { this.showSettings = false; })
-        Button('保存').fontSize(18).height(52).layoutWeight(1).backgroundColor('#3DD9B0').fontColor('#04251F')
+        Button('保存').fontSize(18).height(52).layoutWeight(1).linearGradient({ angle: 180, colors: [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: '#DDFFF6' }).borderRadius(14).shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#04251F')
           .onClick(() => { this.saveBridgeSettings(); })
       }.width('90%')
     }.width('100%').margin({ top: 20 }).alignItems(HorizontalAlign.Center)
@@ -1533,7 +1538,7 @@ struct Index {
   VocabPanel() {
     Column({ space: 10 }) {
       Row() {
-        Button('← 返回 AI 助手').fontSize(15).height(42).width(150).backgroundColor('#164038').fontColor('#C3EFE4')
+        Button('← 返回 AI 助手').fontSize(15).height(42).width(150).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
           .onClick(() => { this.showVocab = false; })
       }.width('90%').justifyContent(FlexAlign.Start)
       Text('纠错词库（' + this.vocabRows.length + ' 条）').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
@@ -1547,7 +1552,7 @@ struct Index {
           .backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
           .onChange((v: string) => { this.newTo = v; })
       }.width('90%')
-      Button('新增词条').fontSize(17).height(48).width('90%').backgroundColor('#164038').fontColor('#C3EFE4')
+      Button('新增词条').fontSize(17).height(48).width('90%').linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
         .onClick(() => { this.addVocab(); })
       Scroll() {
         Column({ space: 8 }) {
@@ -1557,7 +1562,7 @@ struct Index {
           ForEach(this.vocabRows, (r: VocabRow, idx: number) => {
             Row({ space: 8 }) {
               Text(r.from + '  →  ' + r.to).fontSize(16).fontColor('#ECF5F2').layoutWeight(1)
-              Button('删').fontSize(14).height(36).width(56).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+              Button('删').fontSize(14).height(36).width(56).linearGradient({ angle: 180, colors: [['#8A4852', 0.0], ['#5A2F35', 0.55], ['#39191E', 1.0]] }).border({ width: 1, color: '#A76570' }).borderRadius(10).shadow({ radius: 6, color: '#66000000', offsetX: 0, offsetY: 3 }).fontColor('#FFD9DE')
                 .onClick(() => { this.removeVocab(idx); })
             }.width('90%').padding(10).backgroundColor('#102622').borderRadius(12)
           }, (r: VocabRow, idx: number) => r.from + '|' + idx + '|' + r.to)
@@ -1565,9 +1570,9 @@ struct Index {
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto)
       Text(this.status).fontSize(13).fontColor('#7E9C96').width('90%')
       Row({ space: 10 }) {
-        Button('全部清空').fontSize(17).height(50).layoutWeight(1).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+        Button('全部清空').fontSize(17).height(50).layoutWeight(1).linearGradient({ angle: 180, colors: [['#8A4852', 0.0], ['#5A2F35', 0.55], ['#39191E', 1.0]] }).border({ width: 1, color: '#A76570' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#FFD9DE')
           .onClick(() => { this.clearVocab(); })
-        Button('关闭').fontSize(17).height(50).layoutWeight(1).backgroundColor('#3DD9B0').fontColor('#04251F')
+        Button('关闭').fontSize(17).height(50).layoutWeight(1).linearGradient({ angle: 180, colors: [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: '#DDFFF6' }).borderRadius(14).shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#04251F')
           .onClick(() => { this.showVocab = false; })
       }.width('90%').margin({ bottom: 8 })
     }.width('100%').margin({ top: 16 }).alignItems(HorizontalAlign.Center)
@@ -1577,18 +1582,18 @@ struct Index {
     Column({ space: 0 }) {
       Row({ space: 6 }) {
         Button('AI 语音助手').fontSize(15).height(40).layoutWeight(1)
-          .backgroundColor('#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+          .linearGradient({ angle: 180, colors: [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: '#DDFFF6' }).borderRadius(12).shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#0B1816').fontWeight(FontWeight.Bold)
         Button('USB 音响').fontSize(15).height(40).layoutWeight(1)
-          .backgroundColor('#142723').fontColor('#68ECC4')
+          .linearGradient({ angle: 180, colors: [['#21483F', 0.0], ['#132F29', 0.55], ['#0B211D', 1.0]] }).border({ width: 1, color: '#2B5A4F' }).borderRadius(12).shadow({ radius: 6, color: '#66000000', offsetX: 0, offsetY: 3 }).fontColor('#68ECC4')
           .onClick(() => { this.openUsbAudioMode(); })
-      }.width('100%').height(50).padding(5).backgroundColor('#102622').borderRadius(15).margin({ bottom: 12 })
+      }.width('100%').height(50).padding(0).margin({ bottom: 12 })
 
       Text(this.message).fontSize(32).fontColor('#68ECC4').fontWeight(FontWeight.Bold).margin({ top: 0, bottom: 2 })
       Text('AI的眼睛、耳朵、嘴巴都在这儿').fontSize(13).fontColor('#829B94').margin({ bottom: 12 })
 
       if (this.liveSync) {
         Row() {
-          Button('← 返回 AI 助手').fontSize(15).height(42).width(150).backgroundColor('#164038').fontColor('#C3EFE4')
+          Button('← 返回 AI 助手').fontSize(15).height(42).width(150).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
             .onClick(() => { this.leaveLiveDictation(); })
         }.width('100%').justifyContent(FlexAlign.Start).margin({ bottom: 10 })
       }
@@ -1609,7 +1614,7 @@ struct Index {
         Scroll(this.chatScroller) {
           Column({ space: 10 }) {
             if (this.canEditTranscript()) {
-              TextArea({ placeholder: this.liveSync ? '实时听写的文字会显示在这里，可修改…' : '说的话显示在这里，可修改…', text: this.transcript })
+              TextArea({ placeholder: this.liveSync ? '实时听写的文字会显示在这里，可修改…' : (this.hasPendingPhoto ? '照片已拍好，说或输入你想查什么…' : (this.hasPendingFile ? '文件已选好，说或输入你想查什么…' : '说的话显示在这里，可修改…')), text: this.transcript })
                 .fontSize(18).fontColor('#ECF5F2').placeholderColor('#829B94').caretColor('#68ECC4')
                 .width('100%').constraintSize({ minHeight: 54, maxHeight: 220 }).padding({ left: 16, right: 16, top: 14, bottom: 14 })
                 .backgroundColor('#142723').borderRadius(16).border({ width: 1, color: '#294C42' })
@@ -1645,29 +1650,29 @@ struct Index {
 
         Row({ space: 8 }) {
           if (this.showClearButton()) {
-            Button('清除').fontSize(17).height('100%').width(96).backgroundColor('#5A2F35').fontColor('#FFD9DE')
+            Button('清除').fontSize(17).height('100%').width(96).linearGradient({ angle: 180, colors: [['#8A4852', 0.0], ['#5A2F35', 0.55], ['#39191E', 1.0]] }).border({ width: 1, color: '#A76570' }).borderRadius(22).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#FFD9DE')
               .enabled(this.ready).onClick(() => { this.clearSpeech(); })
           }
           Button(this.mainButtonText()).fontSize(21).height('100%').layoutWeight(1)
-            .backgroundColor((this.phase === 'speaking' || (this.liveSync && this.phase === 'listening')) ? '#F48C6C' : '#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+            .linearGradient({ angle: 180, colors: (this.phase === 'speaking' || (this.liveSync && this.phase === 'listening')) ? [['#FFD1B8', 0.0], ['#F48C6C', 0.52], ['#BF5B40', 1.0]] : [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: (this.phase === 'speaking' || (this.liveSync && this.phase === 'listening')) ? '#FFE6D8' : '#DDFFF6' }).borderRadius(28).shadow({ radius: 14, color: '#66000000', offsetX: 0, offsetY: 6 }).fontColor('#0B1816').fontWeight(FontWeight.Bold)
             .enabled(this.ready && (this.phase === 'ready' || this.phase === 'listening' || this.phase === 'editing' || this.phase === 'speaking'))
             .onClick(() => { this.onMainClick(); })
         }.width('100%').height(78).margin({ top: 4 })
 
         if (this.phase === 'ready' && !this.liveSync) {
           Row({ space: 10 }) {
-            Button('拍照给AI').fontSize(15).height(56).layoutWeight(1).padding({ left: 4, right: 4 }).backgroundColor('#142723').fontColor('#68ECC4')
-              .enabled(this.ready).onClick(() => { this.takePhoto('back'); })
-            Button('选文件发给AI').fontSize(14).height(56).layoutWeight(1.05).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#68ECC4')
-              .enabled(this.ready).onClick(() => { this.pickFileAndSend(); })
-            Button('实时听写').fontSize(14).height(56).layoutWeight(0.85).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#F4B36A')
-              .enabled(this.ready).onClick(() => { this.startExplicitLiveDictation(); })
-            Button('词库').fontSize(15).height(56).layoutWeight(0.60).padding({ left: 3, right: 3 }).backgroundColor('#142723').fontColor('#68ECC4')
+            Button(this.hasPendingFile ? '重新选文件' : (this.hasPendingPhoto ? '重拍' : '拍照给AI')).fontSize(15).height(56).layoutWeight(1).padding({ left: 4, right: 4 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
+              .enabled(this.ready).onClick(() => { if (this.hasPendingFile) { void this.pickFileAndSend(); } else { this.takePhoto('back'); } })
+            Button(this.hasPendingPhoto || this.hasPendingFile ? '直接发送' : '选文件发给AI').fontSize(14).height(56).layoutWeight(1.05).padding({ left: 3, right: 3 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
+              .enabled(this.ready).onClick(() => { if (this.hasPendingPhoto) { void this.sendPendingPhoto(); } else if (this.hasPendingFile) { void this.sendPendingFile(); } else { this.pickFileAndSend(); } })
+            Button(this.hasPendingPhoto ? '取消照片' : (this.hasPendingFile ? '取消文件' : '实时听写')).fontSize(14).height(56).layoutWeight(0.85).padding({ left: 3, right: 3 }).linearGradient({ angle: 180, colors: [['#4B3B30', 0.0], ['#2C251F', 0.55], ['#1B1612', 1.0]] }).border({ width: 1, color: '#6A513F' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor(this.hasPendingPhoto || this.hasPendingFile ? '#FFD9DE' : '#F4B36A')
+              .enabled(this.ready).onClick(() => { if (this.hasPendingPhoto) { this.cancelPendingPhoto(); } else if (this.hasPendingFile) { this.cancelPendingFile(); } else { this.startExplicitLiveDictation(); } })
+            Button('词库').fontSize(15).height(56).layoutWeight(0.60).padding({ left: 3, right: 3 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
               .onClick(() => { this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 })
         }
 
-        Text('小逸语音助手 · 鸿蒙版 2.2.7\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.14\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }

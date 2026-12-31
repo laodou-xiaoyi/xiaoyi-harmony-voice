@@ -157,7 +157,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
   const name = profile && profile.name ? profile.name : "AI"
   const hasHwnd = !!(baseline && Number.isFinite(baseline.hwnd) && baseline.hwnd > 0)
   const titleContains = !hasHwnd && profile && profile.match && profile.match.titleContains ? profile.match.titleContains : []
-  const focusGuard = mode === "image" || reply.focusGuard === true
+  const focusGuard = reply.focusGuard === true || (mode === "image" && reply.strategy === "doubao")
   let last = ""
   let stable = 0
   let firstAnswerSeenAt = 0

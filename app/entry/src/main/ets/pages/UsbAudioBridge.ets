@@ -296,11 +296,11 @@ struct UsbAudioBridge {
     Column({ space: 18 }) {
       Row({ space: 6 }) {
         Button('AI 语音助手').fontSize(15).height(40).layoutWeight(1)
-          .backgroundColor('#142723').fontColor('#68ECC4')
+          .linearGradient({ angle: 180, colors: [['#21483F', 0.0], ['#132F29', 0.55], ['#0B211D', 1.0]] }).border({ width: 1, color: '#2B5A4F' }).borderRadius(12).shadow({ radius: 6, color: '#66000000', offsetX: 0, offsetY: 3 }).fontColor('#68ECC4')
           .onClick(() => { this.openAiAssistant(); })
         Button('USB 音响').fontSize(15).height(40).layoutWeight(1)
-          .backgroundColor('#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
-      }.width('100%').height(50).padding(5).backgroundColor('#102622').borderRadius(15).margin({ bottom: 2 })
+          .linearGradient({ angle: 180, colors: [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: '#DDFFF6' }).borderRadius(12).shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#0B1816').fontWeight(FontWeight.Bold)
+      }.width('100%').height(50).padding(0).margin({ bottom: 2 })
 
       Text('小逸 USB 音响').fontSize(32).fontColor('#68ECC4').fontWeight(FontWeight.Bold).margin({ top: 12 })
       Text('手机麦克风 → 电脑    |    电脑声音 → 手机扬声器').fontSize(15).fontColor('#829B94')
@@ -314,7 +314,7 @@ struct UsbAudioBridge {
       }.width('100%').padding(24).backgroundColor('#102622').borderRadius(18)
 
       Button(this.running ? '停止音频桥' : '启动音频桥').fontSize(22).height(70).width('90%')
-        .backgroundColor(this.running ? '#F48C6C' : '#68ECC4').fontColor('#0B1816').fontWeight(FontWeight.Bold)
+        .linearGradient({ angle: 180, colors: this.running ? [['#FFD1B8', 0.0], ['#F48C6C', 0.52], ['#BF5B40', 1.0]] : [['#B2FFE8', 0.0], ['#68ECC4', 0.5], ['#2F9F82', 1.0]] }).border({ width: 1, color: this.running ? '#FFE6D8' : '#DDFFF6' }).borderRadius(30).shadow({ radius: 14, color: '#66000000', offsetX: 0, offsetY: 6 }).fontColor('#0B1816').fontWeight(FontWeight.Bold)
         .onClick(() => {
           if (this.running) {
             this.stopBridge('音频桥已停止');
@@ -327,7 +327,7 @@ struct UsbAudioBridge {
         .fontColor('#829B94').textAlign(TextAlign.Center).width('90%').lineHeight(21)
 
       Blank()
-      Text('小逸 USB 音响 · 2.2.7').fontSize(12).fontColor('#5D7872').margin({ bottom: 12 })
+      Text('小逸 USB 音响 · 2.2.14').fontSize(12).fontColor('#5D7872').margin({ bottom: 12 })
     }
     .width('100%').height('100%').padding(20).backgroundColor('#0B1816').alignItems(HorizontalAlign.Center)
   }

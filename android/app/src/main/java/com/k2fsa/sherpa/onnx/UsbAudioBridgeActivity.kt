@@ -130,8 +130,6 @@ class UsbAudioBridgeActivity : Activity() {
         val modes = LinearLayout(this)
         modes.orientation = LinearLayout.HORIZONTAL
         modes.gravity = Gravity.CENTER_VERTICAL
-        modes.background = rounded(CARD, 15)
-        modes.setPadding(dp(5), dp(5), dp(5), dp(5))
 
         val aiButton = Button(this)
         aiButton.text = "AI 语音助手"
@@ -139,7 +137,7 @@ class UsbAudioBridgeActivity : Activity() {
         aiButton.isAllCaps = false
         aiButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         aiButton.setTextColor(GREEN)
-        aiButton.background = rounded(CARD, 12)
+        XiaoyiUi.applyRaised(aiButton, XiaoyiUi.Inactive, 12, 3)
         aiButton.setOnClickListener { openAiAssistant() }
         modes.addView(aiButton, LinearLayout.LayoutParams(0, dp(40), 1f))
 
@@ -149,7 +147,7 @@ class UsbAudioBridgeActivity : Activity() {
         usbButton.isAllCaps = false
         usbButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         usbButton.setTextColor(INK)
-        usbButton.background = rounded(GREEN, 12)
+        XiaoyiUi.applyRaised(usbButton, XiaoyiUi.Mint, 12, 4)
         val usbLp = LinearLayout.LayoutParams(0, dp(40), 1f)
         usbLp.leftMargin = dp(6)
         modes.addView(usbButton, usbLp)
@@ -217,7 +215,7 @@ class UsbAudioBridgeActivity : Activity() {
         mainButton.isAllCaps = false
         mainButton.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         mainButton.setTextColor(INK)
-        mainButton.background = rounded(GREEN, 30)
+        XiaoyiUi.applyRaised(mainButton, XiaoyiUi.Mint, 30, 6)
         mainButton.setOnClickListener {
             if (running) stopBridge("音频桥已停止") else startBridge()
         }
@@ -239,7 +237,7 @@ class UsbAudioBridgeActivity : Activity() {
         root.addView(spacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val footer = TextView(this)
-        footer.text = "小逸 USB 音响 · 2.2.1"
+        footer.text = "小逸 USB 音响 · 2.2.9"
         footer.textSize = 12f
         footer.setTextColor(Color.rgb(93, 120, 114))
         footer.gravity = Gravity.CENTER_HORIZONTAL
@@ -254,7 +252,7 @@ class UsbAudioBridgeActivity : Activity() {
             stateTitle.setTextColor(color)
             stateDetail.text = detail
             mainButton.text = if (running) "停止音频桥" else "启动音频桥"
-            mainButton.background = rounded(if (running) WARM else GREEN, 30)
+            XiaoyiUi.applyRaised(mainButton, if (running) XiaoyiUi.Warm else XiaoyiUi.Mint, 30, 6)
             mainButton.setTextColor(INK)
         }
     }

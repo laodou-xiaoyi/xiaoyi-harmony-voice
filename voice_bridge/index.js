@@ -26,7 +26,7 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.4"
+const BRIDGE_VERSION = "0.5.6"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -194,9 +194,8 @@ export function isLiveTextTooLong(text) {
   return String(text ?? "").length > MAX_LIVE_TEXT_CHARS
 }
 
-export function buildDshAttachmentPrompt(filePath, isImage = false) {
-  return (isImage ? "看这张图片（read_image）：" : "看这个文件：") + filePath
-}
+export function normalizeImagePrompt(value) { return String(value ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 500) }
+export function buildDshAttachmentPrompt(filePath, isImage = false, prompt = "") { const p = normalizeImagePrompt(prompt); return (isImage ? "看这张图片（read_image）：" : "看这个文件：") + filePath + (p ? "\n" + p : "") }
 
 export function apply(ctx, config) {
   const cfg = config ?? {}
@@ -798,7 +797,7 @@ export function apply(ctx, config) {
     return null
   }
 
-  async function runDoubaoFileAttachment(job, fileData, requestId, safeName, preSnap) {
+  async function runDoubaoFileAttachment(job, fileData, requestId, safeName, preSnap, prompt = "") {
     const hwnd = preSnap.hwnd
     let tmpDir = null
     let stage = "ready"
@@ -819,7 +818,7 @@ export function apply(ctx, config) {
       job.attachmentVerified = true
       stage = "enter"
       let er = null
-      try { er = await winInjector.submitDoubaoEnter(hwnd) } catch (err) {
+      try { er = await submitImage(hwnd, "doubao", prompt, true) } catch (err) {
         failDictReply(job, "文件已确认在豆包输入框，但发送未能确认（" + (err && err.message ? err.message : String(err)) + "）。未自动重试；请到电脑查看，别急着重传。", false)
         return
       }
@@ -827,7 +826,7 @@ export function apply(ctx, config) {
         failDictReply(job, "文件已确认在豆包输入框，但发送未能确认。未自动重试；请到电脑查看。", false)
         return
       }
-      console.log("[xiaoyi-voice-bridge] doubao file submitted requestId=" + requestId + " hwnd=" + hwnd + " bytes=" + fileData.length)
+      console.log("[xiaoyi-voice-bridge] doubao file submitted requestId=" + requestId + " hwnd=" + hwnd + " bytes=" + fileData.length + (prompt ? " prompt=" + prompt.length : ""))
       startUiaReplyWatch(requestId, "", { profile: reg().byId.get("doubao"), baseline: after, mode: "image" })
     } catch (err) {
       const m = err && err.message ? err.message : String(err)
@@ -840,7 +839,11 @@ export function apply(ctx, config) {
     }
   }
 
-  async function runDoubaoImageAttachment(job, jpeg, requestId, preSnap) {
+  async function submitImage(hwnd, profileId, prompt, doubao = false) {
+    if (!prompt) return doubao ? winInjector.submitDoubaoEnter(hwnd) : winInjector.submitEnter(hwnd, profileId)
+    const pr = await winInjector.inject(prompt, { autoSubmit: true }); return (pr && pr.ok === true && pr.submitted === true) ? { ok: true } : { ok: false }
+  }
+  async function runDoubaoImageAttachment(job, jpeg, requestId, preSnap, prompt = "") {
     const hwnd = preSnap.hwnd
     let tmpDir = null
     let stage = "ready"
@@ -865,16 +868,12 @@ export function apply(ctx, config) {
       }
       job.imageVerified = true
       stage = "enter"
-      let er = null
-      try { er = await winInjector.submitDoubaoEnter(hwnd) } catch (err) {
-        failDictReply(job, "图片已确认在豆包输入框，但发送未能确认（" + (err && err.message ? err.message : String(err)) + "）。未自动重试；请到电脑查看，别急着重拍。", false)
-        return
-      }
+      const er = await submitImage(hwnd, "doubao", prompt, true)
       if (!er || er.ok !== true) {
         failDictReply(job, "图片已确认在豆包输入框，但发送未能确认。未自动重试；请到电脑查看。", false)
         return
       }
-      console.log("[xiaoyi-voice-bridge] doubao image submitted requestId=" + requestId + " hwnd=" + hwnd)
+      console.log("[xiaoyi-voice-bridge] doubao image submitted requestId=" + requestId + " hwnd=" + hwnd + (prompt ? " prompt=" + prompt.length : ""))
       startUiaReplyWatch(requestId, "", { profile: reg().byId.get("doubao"), baseline: after, mode: "image" })
     } catch (err) {
       const m = err && err.message ? err.message : String(err)
@@ -898,7 +897,7 @@ export function apply(ctx, config) {
     }
     return null
   }
-  async function runGenericImageAttachment(job, jpeg, requestId, preSnap, profile) {
+  async function runGenericImageAttachment(job, jpeg, requestId, preSnap, profile, prompt = "") {
     const hwnd = preSnap.hwnd
     let tmpDir = null
     let stage = "ready"
@@ -930,16 +929,12 @@ export function apply(ctx, config) {
         job.imageVerified = true
       }
       stage = "enter"
-      let er = null
-      try { er = await winInjector.submitEnter(hwnd, profile.id) } catch (err) {
-        failDictReply(job, (blind ? "图片已粘贴并尝试发送" : "图片已确认在输入框") + "，但发送未能确认（" + (err && err.message ? err.message : String(err)) + "）。未自动重试；请到电脑查看，别急着重拍。", false)
-        return
-      }
+      const er = await submitImage(hwnd, profile.id, prompt)
       if (!er || er.ok !== true) {
         failDictReply(job, (blind ? "图片已粘贴并尝试发送" : "图片已确认在输入框") + "，但发送未能确认。未自动重试；请到电脑查看。", false)
         return
       }
-      console.log("[xiaoyi-voice-bridge] generic image submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + (blind ? " blind=true" : ""))
+      console.log("[xiaoyi-voice-bridge] generic image submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + (blind ? " blind=true" : "") + (prompt ? " prompt=" + prompt.length : ""))
       if (profile.reply) {
         if (profile.reply.strategy === "workbuddy-local") {
           startWorkbuddyReplyWatch(requestId, "", {
@@ -977,7 +972,7 @@ export function apply(ctx, config) {
     }
     return null
   }
-  async function runGenericFileAttachment(job, fileData, requestId, safeName, preSnap, profile) {
+  async function runGenericFileAttachment(job, fileData, requestId, safeName, preSnap, profile, prompt = "") {
     const hwnd = preSnap.hwnd
     let tmpDir = null
     let stage = "ready"
@@ -1004,7 +999,7 @@ export function apply(ctx, config) {
       }
       stage = "enter"
       let er = null
-      try { er = await winInjector.submitEnter(hwnd, profile.id) } catch (err) {
+      try { er = await submitImage(hwnd, profile.id, prompt) } catch (err) {
         failDictReply(job, (blind ? "文件已粘贴并尝试发送" : "文件已确认在输入框") + "，但发送未能确认（" + (err && err.message ? err.message : String(err)) + "）。未自动重试；请到电脑查看，别急着重传。", false)
         return
       }
@@ -1012,7 +1007,7 @@ export function apply(ctx, config) {
         failDictReply(job, (blind ? "文件已粘贴并尝试发送" : "文件已确认在输入框") + "，但发送未能确认。未自动重试；请到电脑查看。", false)
         return
       }
-      console.log("[xiaoyi-voice-bridge] generic file submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + " bytes=" + fileData.length + (blind ? " blind=true" : ""))
+      console.log("[xiaoyi-voice-bridge] generic file submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + " bytes=" + fileData.length + (blind ? " blind=true" : "") + (prompt ? " prompt=" + prompt.length : ""))
       if (profile.reply) {
         if (profile.reply.strategy === "workbuddy-local") {
           startWorkbuddyReplyWatch(requestId, "", {
@@ -1457,6 +1452,7 @@ export function apply(ctx, config) {
           // 手机端就看不到真正的错误提示。
           const cameraRaw = String(url.searchParams.get("camera") || "back")
           const cameraFacing = cameraRaw === "front" ? "front" : "back"
+          const imagePrompt = normalizeImagePrompt(url.searchParams.get("prompt") || "")
           let jpeg
           try {
             jpeg = await readBinaryBody(req, MAX_PHOTO_BODY)
@@ -1485,7 +1481,7 @@ export function apply(ctx, config) {
             const ijob = { requestId, target: "doubao", targetName: "豆包", state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd }
             rememberDictationReply(ijob)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: "doubao" })
-            void runDoubaoImageAttachment(ijob, jpeg, requestId, preSnap)
+            void runDoubaoImageAttachment(ijob, jpeg, requestId, preSnap, imagePrompt)
             return
           }
           if (t.profile.channel === "uia") {
@@ -1504,7 +1500,7 @@ export function apply(ctx, config) {
             const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd, workbuddyBaseline: wbBaseline }
             rememberDictationReply(gj)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: t.profile.id })
-            void runGenericImageAttachment(gj, jpeg, requestId, preSnap, t.profile)
+            void runGenericImageAttachment(gj, jpeg, requestId, preSnap, t.profile, imagePrompt)
             return
           }
           if (standalone) {
@@ -1530,7 +1526,7 @@ export function apply(ctx, config) {
             remember(job)
             active = job
             armDshJobTimeout(job)
-            const modelText = buildDshAttachmentPrompt(photoPath, true)
+            const modelText = buildDshAttachmentPrompt(photoPath, true, imagePrompt)
             try {
               await ctx.sessionController.prompt({
                 requestId,
@@ -1564,6 +1560,7 @@ export function apply(ctx, config) {
           // 同 /voice/image：先收完文件数据再检查目标，避免掐断手机上传。
           const rawName = String(url.searchParams.get("filename") || "file.bin")
           const safeName = path.basename(rawName).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 100) || "file.bin"
+          const filePrompt = normalizeImagePrompt(url.searchParams.get("prompt") || "")
           let fileData
           try { fileData = await readBinaryBody(req, MAX_FILE_BODY) } catch (error) { sendJson(res, 413, { state: "error", error: "文件太大或上传失败" }); return }
           if (!fileData || fileData.length === 0) { sendJson(res, 400, { state: "error", error: "空文件" }); return }
@@ -1584,7 +1581,7 @@ export function apply(ctx, config) {
             const fjob = { requestId, target: "doubao", targetName: "豆包", state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd }
             rememberDictationReply(fjob)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: "doubao" })
-            void runDoubaoFileAttachment(fjob, fileData, requestId, safeName, preSnap)
+            void runDoubaoFileAttachment(fjob, fileData, requestId, safeName, preSnap, filePrompt)
             return
           }
           if (t.profile.channel === "uia") {
@@ -1603,7 +1600,7 @@ export function apply(ctx, config) {
             const gj = { requestId, target: t.profile.id, targetName: t.profile.name, state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now(), hwnd: preSnap.hwnd, workbuddyBaseline: wbBaseline }
             rememberDictationReply(gj)
             sendJson(res, 200, { ok: true, state: "pending", requestId, target: t.profile.id })
-            void runGenericFileAttachment(gj, fileData, requestId, safeName, preSnap, t.profile)
+            void runGenericFileAttachment(gj, fileData, requestId, safeName, preSnap, t.profile, filePrompt)
             return
           }
           if (standalone) {
@@ -1630,7 +1627,7 @@ export function apply(ctx, config) {
             armDshJobTimeout(job)
             const ext = path.extname(safeName).toLowerCase()
             const isImage = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif"].includes(ext)
-            const modelText = buildDshAttachmentPrompt(filePath, isImage)
+            const modelText = buildDshAttachmentPrompt(filePath, isImage, filePrompt)
             try {
               await ctx.sessionController.prompt({ requestId, sessionId, mode: "queue", content: [{ type: "text", text: modelText }], clientTimeZone: "Asia/Shanghai" }, new AbortController().signal)
               console.log("[xiaoyi-voice-bridge] accepted " + requestId + " file bytes=" + fileData.length)

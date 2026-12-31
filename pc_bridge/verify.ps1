@@ -99,6 +99,7 @@ if ($HarmonyBuild) {
   Copy-Item -Path (Join-Path $sourceApp "entry\src\main\ets\*") -Destination (Join-Path $ascii "entry\src\main\ets") -Recurse -Force
   Copy-Item -Path (Join-Path $sourceApp "entry\src\main\resources\*") -Destination (Join-Path $ascii "entry\src\main\resources") -Recurse -Force
   Copy-Item -LiteralPath (Join-Path $sourceApp "AppScope\app.json5") -Destination (Join-Path $ascii "AppScope\app.json5") -Force
+  Copy-Item -Path (Join-Path $sourceApp "AppScope\resources\*") -Destination (Join-Path $ascii "AppScope\resources") -Recurse -Force
   $toolRoot = $env:XIAOYI_HARMONY_TOOLCHAIN
   if (-not $toolRoot) {
     $foundTool = Get-ChildItem -Path "D:\*\xiaoyi-voice\harmony" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1

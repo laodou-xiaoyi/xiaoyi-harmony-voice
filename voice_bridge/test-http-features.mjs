@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { apply } from "./index.js"
+import { apply, normalizeImagePrompt, buildDshAttachmentPrompt } from "./index.js"
 
 const PORT = 17897, TOKEN = "http-features-test-token", SESSION = "test-session"
 const effects = [], listeners = [], prompts = []
@@ -24,6 +24,11 @@ function emitAgent(frame) {
 }
 try {
   await waitUp()
+  assert.equal(normalizeImagePrompt(" 第一行\n第二行\t "), "第一行 第二行")
+  assert.equal(normalizeImagePrompt("x".repeat(600)).length, 500)
+  assert.equal(buildDshAttachmentPrompt("photo.jpg", true), "看这张图片（read_image）：photo.jpg")
+  assert.ok(buildDshAttachmentPrompt("photo.jpg", true, "请简短回答").endsWith("photo.jpg\n请简短回答"))
+  assert.ok(buildDshAttachmentPrompt("report.pdf", false, "总结重点").endsWith("report.pdf\n总结重点"))
   let blocked = await fetch(`http://127.0.0.1:${PORT}/voice/debug`, { headers })
   assert.equal(blocked.status, 404)
   assert.equal((await blocked.json()).code, "ROUTE_NOT_ALLOWED")

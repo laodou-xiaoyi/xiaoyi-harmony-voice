@@ -5,6 +5,7 @@ import {
   extractBaselineDiffReply,
   extractReply,
   doubaoFocusedSnapshotOk,
+  watchUiaReply,
 } from "./reply_engine.js"
 
 assert.equal(normalizeComparable("  a\r\nb  "), "a\nb")
@@ -71,5 +72,21 @@ assert.equal(doubaoFocusedSnapshotOk({
   },
 }), true)
 assert.equal(doubaoFocusedSnapshotOk({ focused: { enabled: true } }), false)
+
+{
+  const chatgptProfile = { id: "chatgpt-desktop", name: "ChatGPT", reply: { strategy: "chatgpt-desktop", pollMs: 1, stablePolls: 1, timeoutMs: 1000 } }
+  const imageReply = {
+    ok: true, hwnd: 1, buttonRects: [],
+    focused: { enabled: true, hasKeyboardFocus: true, keyboardFocusable: true, offscreen: false, textPattern: true, textReadOnly: false, className: "ProseMirror ProseMirror-focused", controlType: "ControlType.Edit", x: 584, y: 932, w: 713, h: 40 },
+    elements: [
+      { type: "ControlType.Text", name: "ChatGPT 说：", rid: "m", x: 572, y: 700, w: 2, h: 1, off: false, offscreen: false },
+      { type: "ControlType.Text", name: "图片回答", rid: "a", x: 572, y: 702, w: 200, h: 21, off: false, offscreen: false },
+    ],
+  }
+  const job = { requestId: "image-watch-01", state: "pending", partial: "", reply: "", startedAt: Date.now(), watchStartedAt: Date.now() }
+  await watchUiaReply({ job, profile: chatgptProfile, uia: { snapshot: async () => imageReply }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "", mode: "image", timeoutMs: 1000, sleep: async () => {} })
+  assert.equal(job.state, "done")
+  assert.equal(job.reply, "图片回答")
+}
 
 console.log("REPLY_ENGINE_TESTS_PASS")

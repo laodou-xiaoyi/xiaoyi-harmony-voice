@@ -1,4 +1,4 @@
-# 小逸语音桥 0.5.4
+# 小逸语音桥 0.5.6
 
 **逸穹工作室（Elyrium）｜作者：老豆、小逸**
 
@@ -25,7 +25,7 @@
 
 其他网页 AI 可在 `profiles.local.json` 补充规则；未验证的网页配置默认禁止自动发送。
 
-图片/文件附件：豆包工作、DSH 插件、WorkBuddy 桌面端、ChatGPT/Codex 桌面端已接通；WorkBuddy 桌面端通过安全剪贴板粘贴并盲发、从本地会话读回复；ChatGPT/Codex 桌面端通过 UIA 校验附件节点后发送，并按图片模式提取回复。WorkBuddy 的文件和“选文件发图片”已完成端到端实测。
+图片/文件附件：豆包工作、DSH 宿主插件、WorkBuddy 桌面端、ChatGPT/Codex 桌面端已接通；`/voice/image` 和 `/voice/file` 都支持可选 `prompt`，附件校验后会把说明写入同一输入框再按一次回车，旧客户端不带 `prompt` 时保持原行为。独立 WiFi 桥代理 DSH 时目前只转发 `/voice/text`，独立模式下的 DSH 附件仍为文字限定。WorkBuddy 桌面端通过安全剪贴板粘贴并盲发、从本地会话读回复；ChatGPT/Codex 桌面端通过 UIA 校验附件节点后发送，并按图片模式提取回复。WorkBuddy 的文件和“选文件发图片”已完成端到端实测。
 
 ## 独立运行
 
