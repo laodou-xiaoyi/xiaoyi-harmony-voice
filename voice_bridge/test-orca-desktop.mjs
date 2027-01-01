@@ -18,10 +18,17 @@ function addRow({ session = "session-a", sequence, kind = "message", role = null
     .run(session, sequence, kind, role, prompt, prose, JSON.stringify({ body }))
 }
 function addUser(sequence, itemId, text, session = "session-a") {
-  addRow({ session, sequence, role: "user", prompt: 1, body: { itemId, blocks: [{ type: "text", text }] } })
+  db.prepare("insert into journal_items (session_id, sequence, kind, message_role, prompt, assistant_prose, payload_json) values (?, ?, 'message', 'user', 1, 0, ?)")
+    .run(session, sequence, JSON.stringify({ itemId, revision: 0, body: { role: "user", blocks: [{ type: "text", text }] } }))
 }
 function addProse(sequence, text, session = "session-a", state = "completed") {
-  addRow({ session, sequence, role: "assistant", prose: 1, body: { blocks: [{ type: "text", text }], state } })
+  const info = db.prepare("insert into journal_items (session_id, sequence, kind, message_role, prompt, assistant_prose, payload_json) values (?, ?, 'message', 'assistant', 0, 1, ?)")
+    .run(session, sequence, JSON.stringify({ body: { blocks: [{ type: "text", text }], state } }))
+  return Number(info.lastInsertRowid)
+}
+function updateProse(rowid, text, session = "session-a", state = "completed") {
+  db.prepare("update journal_items set payload_json=? where rowid=?")
+    .run(JSON.stringify({ body: { blocks: [{ type: "text", text }], state } }), rowid)
 }
 function addTurn(sequence, userItemId, session = "session-a", outcome = "success") {
   addRow({ session, sequence, kind: "turn", body: { state: "completed", outcome, userItemId } })
@@ -44,7 +51,7 @@ try {
     settleMs: 500,
   })
   setTimeout(() => {
-    addRow({ session: "session-background", sequence: 1, role: "user", prompt: 1, body: { itemId: "bg-user", blocks: [{ type: "text", text: firstText + "（干扰）" }] } })
+    addUser(1, "bg-user", firstText + "（干扰）", "session-background")
     addTurn(2, "bg-user", "session-background")
     addProse(3, "干扰会话的回复", "session-background")
     addRow({ sequence: 4, role: "reasoning", body: { blocks: [{ type: "text", text: "2027年1月1日星期五 08:07:05 停止生成" }] } })
@@ -78,6 +85,48 @@ try {
   const race = await raceWatcher
   assert.equal(race.ok, true)
   assert.equal(race.text, "稍后落库的正文")
+
+  // 流式片段先落成 revision 1，随后同一行更新为最终长回复；不能把两个字片段提前返回。
+  const streamBaseline = snapshotOrcaSessions(dbPath)
+  let streamRowid = 0
+  const streamWatcher = watchOrcaReply({
+    dbPath,
+    baseline: streamBaseline,
+    text: "流式正文测试",
+    timeoutMs: 4000,
+    pollMs: 20,
+    settleMs: 250,
+  })
+  setTimeout(() => {
+    addUser(40, "user-stream", "流式正文测试")
+  }, 30)
+  setTimeout(() => {
+    streamRowid = addProse(41, "刚才")
+    addTurn(42, "user-stream")
+  }, 80)
+  setTimeout(() => updateProse(streamRowid, "刚才回复的完整正文已经落盘。"), 180)
+  const stream = await streamWatcher
+  assert.equal(stream.ok, true)
+  assert.equal(stream.text, "刚才回复的完整正文已经落盘。")
+
+  // 新一轮 turn 尚未出现时，不能用上一轮已完成 turn 提前报“没有回复”或串读旧回复。
+  const gapBaseline = snapshotOrcaSessions(dbPath)
+  const gapWatcher = watchOrcaReply({
+    dbPath,
+    baseline: gapBaseline,
+    text: "等待新回合",
+    timeoutMs: 4000,
+    pollMs: 20,
+    settleMs: 120,
+  })
+  setTimeout(() => addUser(45, "user-gap", "等待新回合"), 30)
+  setTimeout(() => {
+    addProse(46, "新回合完整回复")
+    addTurn(47, "user-gap")
+  }, 400)
+  const gap = await gapWatcher
+  assert.equal(gap.ok, true)
+  assert.equal(gap.text, "新回合完整回复")
 
   // 没有正式正文的超时错误必须明确，不能把推理或工具文本当回复。
   const emptyBaseline = snapshotOrcaSessions(dbPath)

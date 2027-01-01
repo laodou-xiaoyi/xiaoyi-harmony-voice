@@ -1,4 +1,4 @@
-# 小逸语音桥 0.5.7
+# 小逸语音桥 0.5.8
 
 **逸穹工作室（Elyrium）｜作者：老豆、小逸**
 
@@ -44,7 +44,7 @@ node standalone.mjs
 
 正式环境统一由 `pc_bridge\control.ps1 -Action start` 启动、停止和巡检；直接运行 `node standalone.mjs` 仅用于开发。
 
-WorkBuddy 桌面端直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复。Orca 桌面端通过 ProseMirror 输入框发送，发送前记录 `%APPDATA%\orca\agent-session-domain.db` 的行号基线，发送后只取本轮 `turn` 完成后最后一条 `assistant_prose` 正文，跳过推理、工具调用、进度提示和界面时间戳；该读取器使用 Node.js 22.5+ 内置的 `node:sqlite`。独立 WiFi 桥的 DSH 前台请求配置 `dshPluginUrl`（本机为 `http://127.0.0.1:17890`）与 `dshPluginToken` 后，会转发到 DSH 桌面 `/voice/text`，回复通过同一桥回传。旧 CodeBuddy CLI 后台通道已整体删除。ChatGPT/Codex 文字发送前会执行双次 UIA 忙碌预检；窗口忙或界面不可读时直接拒绝，不尝试盲写。若 SendInput 返回部分事件失败，会在 1.6 秒内轮询读取当前输入框文本；确认全文作为本次新内容落入输入框时继续执行回车，只有文字不完整才返回失败。回复提取优先按完整文档文本定位本轮问题，只取最后一段正式回复，并排除右侧编辑器、工具执行状态和离屏残留按钮。
+WorkBuddy 桌面端直接操作当前 WorkBuddy 桌面窗口，并从 `%USERPROFILE%\.workbuddy-ai\projects\*\*.jsonl` 读取本轮回复。Orca 桌面端通过 ProseMirror 输入框发送，发送前记录 `%APPDATA%\orca\agent-session-domain.db` 的行号基线，发送后只取本轮 `turn` 完成后最后一条 `assistant_prose` 正文，跳过推理、工具调用、进度提示和界面时间戳；读取器会等待正文修订与完成状态稳定后再返回，避免把流式片段当成最终回复；该读取器使用 Node.js 22.5+ 内置的 `node:sqlite`。独立 WiFi 桥的 DSH 前台请求配置 `dshPluginUrl`（本机为 `http://127.0.0.1:17890`）与 `dshPluginToken` 后，会转发到 DSH 桌面 `/voice/text`，回复通过同一桥回传。旧 CodeBuddy CLI 后台通道已整体删除。ChatGPT/Codex 文字发送前会执行双次 UIA 忙碌预检；窗口忙或界面不可读时直接拒绝，不尝试盲写。若 SendInput 返回部分事件失败，会在 1.6 秒内轮询读取当前输入框文本；确认全文作为本次新内容落入输入框时继续执行回车，只有文字不完整才返回失败。回复提取优先按完整文档文本定位本轮问题，只取最后一段正式回复，并排除右侧编辑器、工具执行状态和离屏残留按钮。
 
 ## 作为 DSH 插件
 
