@@ -26,7 +26,7 @@ import { resolveOrcaSessionDb, snapshotOrcaSessions, watchOrcaReply } from "./or
 import { cleanReplyForDisplay } from "./reply_format.js"
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.8"
+const BRIDGE_VERSION = "0.5.9"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024

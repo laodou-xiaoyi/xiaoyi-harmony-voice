@@ -66,7 +66,7 @@ function readDocUserBlock(lines, start) {
   for (let i = start + 1; i < lines.length; i++) {
     const t = lines[i].trim()
     if (!t) continue
-    if (USER_MARKER.test(t) || ASSISTANT_MARKER.test(t) || TIME_LINE.test(t) || DOC_STOP_LINE.test(t) || t === "\uFFFC") break
+    if (t === "\uFFFC") continue; if (USER_MARKER.test(t) || ASSISTANT_MARKER.test(t) || TIME_LINE.test(t) || DOC_STOP_LINE.test(t)) break
     parts.push(t)
   }
   return parts.join("\n").trim()
@@ -92,8 +92,7 @@ function extractDocReply(snapshot, questionText) {
   for (let i = marker + 1; i < end; i++) {
     const t = lines[i].trim()
     if (!t || t === "\uFFFC") continue
-    if (USER_MARKER.test(t) || DOC_STOP_LINE.test(t)) break
-    out.push(t)
+    if (USER_MARKER.test(t) || DOC_STOP_LINE.test(t)) break; const c = t.replace(/\s*注释\s*\d+\s*$/u, "").trim(); if (c) out.push(c)
   }
   const text = out.join("\n").trim()
   return text ? { ok: true, text, entryCount: out.length, markers: 1, generating: false, source: "document" } : { ok: false, reason: "no_new_answer_text" }

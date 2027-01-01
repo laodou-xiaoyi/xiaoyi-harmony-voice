@@ -148,4 +148,27 @@ const base = {
   assert.equal(isChatGptDesktopGenerating(offscreenStop), false)
 }
 
+// 8) 带注释引用块的用户消息仍能匹配，回复尾部的“注释 N”不进入手机文本
+{
+  const annotated = {
+    ...base,
+    text: [
+      "你说：",
+      "\uFFFC",
+      "1 条注释",
+      "USB 音响：电脑重启后手机不在线，开机启动时跳过了音频桥。USB 音响：电脑重启后手…",
+      "小逸，这句话是什么意思？你给我解释一下。",
+      "11:58", "复制消息",
+      "ChatGPT 说：",
+      "第一段回答。",
+      "第二段回答。注释 1",
+      "复制", "更多操作", "11:58",
+      "你说：", "你看看手机"
+    ].join("\n")
+  }
+  const r = extractChatGptDesktopReply(annotated, null, "小逸，这句话是什么意思？你给我解释一下。")
+  assert.equal(r.ok, true)
+  assert.equal(r.text, "第一段回答。\n第二段回答。")
+}
+
 console.log("CHATGPT_DESKTOP_EXTRACT_TESTS_PASS")
