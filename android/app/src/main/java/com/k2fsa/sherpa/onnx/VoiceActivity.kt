@@ -69,9 +69,11 @@ class VoiceActivity : Activity() {
         private const val REQ_CAMERA_ACTIVITY = 52
         private const val REQ_FILE_PICK = 53
         private const val MAX_FILE_BYTES = 60L * 1024L * 1024L
-        private const val DEFAULT_BRIDGE = "https://192.168.31.64:17891"
-        private const val BRIDGE_HOST = "192.168.31.64"
-        private const val BRIDGE_SPKI_PIN = "avpOvUTB08EfhiL7+h02QfgV94pDxxzzUXZlTfCNdtM="
+        private const val DEFAULT_BRIDGE = "https://192.168.1.45:17891"
+        private const val LEGACY_BRIDGE = "https://192.168.31.64:17891"
+        private const val BRIDGE_SPKI_PIN = "m9xTsOa846pcq3PsWNhvjjlu2a8Ow5XWWPo+T4IMAEY="
+        private val BRIDGE_CANDIDATES = listOf(DEFAULT_BRIDGE, LEGACY_BRIDGE)
+        private val BRIDGE_HOSTS = setOf("192.168.1.45", "192.168.31.64")
         private const val REPLY_TIMEOUT_MS = 430000L
         private const val DEFAULT_PHOTO_PROMPT = "请看这张图片，简短回答。"
         private const val DEFAULT_FILE_PROMPT = "请看这个文件，简短回答。"
@@ -120,7 +122,7 @@ class VoiceActivity : Activity() {
     @Volatile private var activityExiting = false
     private val pcm = ByteArrayOutputStream()
     private val pcmLock = Any()
-    private var bridgeBase = DEFAULT_BRIDGE
+    @Volatile private var bridgeBase = DEFAULT_BRIDGE
     private var bridgeToken = ""
     private val bridgeSslFactory: SSLSocketFactory by lazy { createBridgeSslFactory() }
     private var dictationMode = false
@@ -349,7 +351,7 @@ class VoiceActivity : Activity() {
 
     private fun openBridgeConnection(url: String): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
-        if (conn is HttpsURLConnection && conn.url.host == BRIDGE_HOST) conn.sslSocketFactory = bridgeSslFactory
+        if (conn is HttpsURLConnection && conn.url.host in BRIDGE_HOSTS) conn.sslSocketFactory = bridgeSslFactory
         return conn
     }
 
@@ -367,10 +369,44 @@ class VoiceActivity : Activity() {
     }
 
     private fun verifyBridgePin(conn: HttpURLConnection) {
-        if (conn !is HttpsURLConnection || conn.url.host != BRIDGE_HOST) return
+        if (conn !is HttpsURLConnection || conn.url.host !in BRIDGE_HOSTS) return
         val cert = conn.serverCertificates.firstOrNull() ?: throw SSLPeerUnverifiedException("missing bridge certificate")
         val actual = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded), Base64.NO_WRAP)
         if (actual != BRIDGE_SPKI_PIN) throw SSLPeerUnverifiedException("bridge certificate pin mismatch")
+    }
+
+    private fun isPinnedBridgeUrl(url: String): Boolean {
+        return try { URL(url).host in BRIDGE_HOSTS } catch (_: Throwable) { false }
+    }
+
+    private fun probeBridgeAsync() {
+        val current = bridgeBase
+        if (!isPinnedBridgeUrl(current)) return
+        Thread({
+            val seen = HashSet<String>()
+            for (raw in listOf(current) + BRIDGE_CANDIDATES) {
+                val url = raw.trimEnd('/')
+                if (!seen.add(url)) continue
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = openBridgeConnection(url + "/voice/health")
+                    conn.connectTimeout = 1500
+                    conn.readTimeout = 1500
+                    conn.requestMethod = "GET"
+                    if (conn.responseCode == 200) {
+                        verifyBridgePin(conn)
+                        if (bridgeBase != url) {
+                            bridgeBase = url
+                            Log.i(TAG, "bridge selected: " + bridgeBase)
+                        }
+                        return@Thread
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
+                }
+            }
+        }, "xiaoyi-bridge-probe").start()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -1010,6 +1046,7 @@ class VoiceActivity : Activity() {
             }
             updateChatInputControls()
         }
+        probeBridgeAsync()
     }
 
     private fun rotateJpeg(data: ByteArray, degrees: Int): ByteArray {

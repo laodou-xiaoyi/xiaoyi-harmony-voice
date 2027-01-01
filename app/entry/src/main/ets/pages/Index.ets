@@ -9,6 +9,8 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import {
   DEFAULT_BRIDGE,
+  BRIDGE_CANDIDATES,
+  isPinnedBridgeUrl,
   DEFAULT_BRIDGE_PUBLIC_KEY_PIN,
   DEFAULT_BRIDGE_CA_PEM
 } from '../common/BridgeSecurity';
@@ -18,7 +20,6 @@ const PCM_RING_BYTES: number = 4 * 1024 * 1024;
 const ASR_MAX_AUDIO_MS: number = 60000;
 const ASR_ROTATE_AT_MS: number = 50000;
 const PHOTO_DEFAULT_PROMPT: string = '请看这张图片，简短回答。'; const FILE_DEFAULT_PROMPT: string = '请看这个文件，简短回答。';
-
 interface ReplyData {
   state?: string;
   text?: string;
@@ -114,7 +115,6 @@ struct Index {
   private liveTimer: number = -1;
   private liveToken: number = 0;
   private liveSentText: string = '';
-
   aboutToAppear(): void {
     this.pageDisposed = false;
     this.loadConfig();
@@ -129,6 +129,7 @@ struct Index {
         this.status = this.attachmentReadyStatus() || '已返回 AI 语音助手 · 点一下开始说话';
       }
     }
+    if (this.ready) this.probeBridge();
   }
   onBackPress(): boolean {
     if (this.showSettings) { this.showSettings = false; return true; }
@@ -240,7 +241,6 @@ struct Index {
       this.status = '保存桥设置失败';
     }
   }
-
   private loadVocab(): VocabRow[] {
     try {
       let p = this.pref();
@@ -341,7 +341,6 @@ struct Index {
     this.newFrom = ''; this.newTo = '';
     this.status = '已加入纠错词库：' + f + ' → ' + t;
   }
-
   private removeVocab(idx: number): void {
     let list = this.vocabRows.slice();
     if (idx >= 0 && idx < list.length) {
@@ -369,6 +368,7 @@ struct Index {
       await this.initAsr();
       this.ready = true;
       this.phase = 'ready';
+      this.probeBridge();
       if (this.token) this.status = '就绪 · 点一下开始说话';
       else {
         this.status = '首次使用请填写桥口令';
@@ -531,7 +531,6 @@ struct Index {
       this.rebuildAsrEngine();
     }, 120);
   }
-
   private async rebuildAsrEngine(): Promise<void> {
     if ((this.pageDisposed || this.aiSuspended) || !this.ready || this.listening || this.phase === 'recognizing') return;
     let old = this.asrEngine;
@@ -648,7 +647,6 @@ struct Index {
     if (this.phase !== 'ready' || this.liveSync) return;
     this.onTalkClick(true);
   }
-
   private editSpeechText(): void {
     if (!this.listening) return;
     this.clearAsrRotateTimer();
@@ -723,7 +721,6 @@ struct Index {
     this.pendingPhoto = null; this.hasPendingPhoto = false; this.phase = 'ready';
     this.status = this.hasUnsentTranscript() ? '已取消照片，文字还在，可继续改或发送' : '已取消这张照片，没有发送';
   }
-
   private cancelPendingFile(): void {
     this.pendingFileBuf = null; this.hasPendingFile = false; this.phase = 'ready';
     this.status = this.hasUnsentTranscript() ? '已取消文件，文字还在，可继续改或发送' : '已取消这个文件，没有发送';
@@ -775,7 +772,6 @@ struct Index {
   private replyDisplay(): string {
     return this.reply ? (this.replySpeaker + '：' + this.cleanReplyForDisplay(this.reply)) : 'AI：…';
   }
-
   // 把 AI 回复里的 Markdown 标记清掉，让手机显示和桌面渲染后的正文一致。
   private cleanReplyForDisplay(input: string): string {
     let s = String(input || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -876,7 +872,6 @@ struct Index {
     }
     return out;
   }
-
   private async startMicFeed(): Promise<void> {
     try {
       let streamInfo: audio.AudioStreamInfo = { samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000, channels: audio.AudioChannel.CHANNEL_1, sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE, encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW };
@@ -1010,7 +1005,6 @@ struct Index {
       }, 90);
     }
   }
-
   private async flushLiveSync(): Promise<void> {
     if (!this.liveSync || !this.liveSessionId || this.liveBusy) return;
     let text = this.transcript;
@@ -1165,7 +1159,7 @@ struct Index {
   }
 
   private withTls(url: string, opts: http.HttpRequestOptions): http.HttpRequestOptions {
-    if (url.indexOf('https://192.168.31.64:') === 0) {
+    if (isPinnedBridgeUrl(url)) {
       opts.caData = DEFAULT_BRIDGE_CA_PEM;
       opts.certificatePinning = {
         publicKeyHash: DEFAULT_BRIDGE_PUBLIC_KEY_PIN,
@@ -1173,6 +1167,20 @@ struct Index {
       };
     }
     return opts;
+  }
+  private async probeBridge(): Promise<void> {
+    if (!isPinnedBridgeUrl(this.bridge)) return;
+    let list: string[] = [this.bridge].concat(BRIDGE_CANDIDATES);
+    for (let i = 0; i < list.length; i++) {
+      let url = list[i]; if (list.indexOf(url) < i) continue;
+      let client = http.createHttp(); try {
+        let res = await client.request(url + '/voice/health', this.withTls(url, { method: http.RequestMethod.GET, connectTimeout: 1200, readTimeout: 1200 }));
+        if (res.responseCode === 200) {
+          if (this.bridge !== url) { this.bridge = url; try { let p = this.pref(); p.putSync('bridgeUrl', url); p.flush().then(() => {}).catch((e: BusinessError) => {}); } catch (e) {} }
+          return;
+        }
+      } catch (e) {} finally { client.destroy(); }
+    }
   }
   private async testBridgeSettings(): Promise<void> {
     let url = this.setUrl.trim();
@@ -1258,8 +1266,8 @@ struct Index {
       await this.sleep(350);
     }
   }
-
   private async sendToBridge(text: string, learnRaw: string = ''): Promise<void> {
+    await this.probeBridge();
     this.phase = 'thinking';
     this.status = '正在发给小逸…';
     this.reply = '';
@@ -1392,7 +1400,6 @@ struct Index {
     let photo: ArrayBuffer = this.pendingPhoto;
     await this.sendAttachment('/voice/image', photo, 'image/jpeg', prompt, '[拍了一张照片] ' + prompt, '照片发送');
   }
-
   private async sendPendingFile(): Promise<void> {
     if (!this.pendingFileBuf || (this.phase !== 'ready' && this.phase !== 'editing')) return;
     let rawPrompt = this.transcript.trim() || FILE_DEFAULT_PROMPT;
@@ -1485,9 +1492,9 @@ struct Index {
   SettingsPanel() {
     Column({ space: 12 }) {
       Text('桥设置').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
-      Text('填写电脑端语音桥的地址和口令。Wi‑Fi 默认用 https://192.168.31.64:17891；USB 回退用 http://127.0.0.1:17891。局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。')
+      Text('填写电脑端语音桥的地址和口令。Wi‑Fi 自动支持 https://192.168.1.45:17891 和 https://192.168.31.64:17891，并选择能连上的地址。局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。')
         .fontSize(13).fontColor('#7E9C96').width('90%')
-      TextInput({ placeholder: 'https://192.168.31.64:17891', text: this.setUrl })
+      TextInput({ placeholder: 'https://192.168.1.45:17891', text: this.setUrl })
         .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
         .onChange((v: string) => { this.setUrl = v; })
       TextInput({ placeholder: '口令（bridge.txt 第二行）', text: this.setToken })
@@ -1561,7 +1568,6 @@ struct Index {
 
       Text(this.message).fontSize(32).fontColor('#68ECC4').fontWeight(FontWeight.Bold).margin({ top: 0, bottom: 2 })
       Text('AI的眼睛、耳朵、嘴巴都在这儿').fontSize(13).fontColor('#829B94').margin({ bottom: 12 })
-
       if (this.liveSync) {
         Row() {
           Button('← 返回 AI 助手').fontSize(15).height(42).width(150).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(14).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#C3EFE4')
@@ -1627,7 +1633,6 @@ struct Index {
             .enabled(this.ready && (this.phase === 'ready' || this.phase === 'listening' || this.phase === 'editing' || this.phase === 'speaking'))
             .onClick(() => { this.onMainClick(); })
         }.width('100%').height(78).margin({ top: 4 })
-
         if (this.phase === 'ready' && !this.liveSync) {
           Row({ space: 10 }) {
             Button(this.hasPendingFile ? '重新选文件' : (this.hasPendingPhoto ? '重拍' : '拍照给AI')).fontSize(15).height(56).layoutWeight(1).padding({ left: 4, right: 4 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
@@ -1640,7 +1645,7 @@ struct Index {
               .onClick(() => { this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 })
         }
-        Text('小逸语音助手 · 鸿蒙版 2.2.14\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.15\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
       }

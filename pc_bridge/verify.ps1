@@ -86,7 +86,7 @@ if ($listener) {
   $cert = Join-Path $repo "voice_bridge\tls\bridge-cert.pem"
   if ($cfg.host -eq "0.0.0.0" -and (Test-Path -LiteralPath $cert)) {
     try {
-      $raw = & curl.exe --silent --show-error --cacert $cert "https://192.168.31.64:17891/voice/health"
+      $raw = & curl.exe --silent --show-error --cacert $cert "https://192.168.1.45:17891/voice/health"
       $liveMetrics = $raw | ConvertFrom-Json
     } catch {}
   }

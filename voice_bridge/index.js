@@ -27,7 +27,6 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
 const BRIDGE_VERSION = "0.5.9"
-
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
 const MAX_FILE_BODY = 64 * 1024 * 1024
@@ -160,7 +159,6 @@ function tokenMatches(supplied, expected) {
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(a, b)
 }
-
 function sha256Buffer(value) {
   return crypto.createHash("sha256").update(value).digest("hex")
 }
@@ -286,7 +284,6 @@ export function apply(ctx, config) {
     })().finally(() => { resolvingSelection = null })
     return resolvingSelection
   }
-
   // ---- 前台目标解析（注册表驱动） ----
   async function foregroundTarget() {
     let kind = ""
@@ -588,7 +585,6 @@ export function apply(ctx, config) {
       if (uiaActiveJobs.get(profile.id) === job && job.state !== "pending") uiaActiveJobs.delete(profile.id)
     })
   }
-
   // 本地会话回复通道：WorkBuddy 读 JSONL，Orca 读 agent-session-domain.db；
   // 发送走 SendInput，按本轮请求配对最终正文，不读取 Electron 界面差分。
   function startLocalReplyWatch(requestId, text, { profile, baseline, matchAnyUser = false, requireAttachment = false }) {
@@ -948,7 +944,6 @@ export function apply(ctx, config) {
       if (tmpDir) try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
     }
   }
-
   // ---- 通用文件附件流程（元宝等未实测 profile）：粘贴 → UIA 确认新文件名节点 → 回车 → 回复监听 ----
   async function waitForGenericComposerFile(beforeSnap, hwnd, expectedName, ms) {
     const deadline = Date.now() + (ms || DOUBAO_ATTACH_VERIFY_MS)
