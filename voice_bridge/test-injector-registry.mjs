@@ -29,7 +29,7 @@ try {
   assert.equal(byId.has("yuanbao"), false, "本地 disabled 必须生效")
   assert.equal(byId.get("workbuddy").send, true, "本地覆盖必须优先于内置 profile")
   assert.ok(byId.has("local-ai"), "profile.local 追加项必须被注入器读到")
-  assert.equal(list.length, 6, "6 个主链内置 - 1 禁用 + 1 新增")
+  assert.equal(list.length, 7, "7 个主链内置 - 1 禁用 + 1 新增")
   console.log("INJECTOR_REGISTRY_TESTS_PASS")
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true })

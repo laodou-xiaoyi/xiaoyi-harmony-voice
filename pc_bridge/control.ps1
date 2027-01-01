@@ -58,7 +58,7 @@ function Stop-Watchdog {
 
 function Start-VoiceBridge {
   $node = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-  if (-not $node) { throw "Node.js not found. Install Node.js 18+ first." }
+  if (-not $node) { throw "Node.js not found. Install Node.js 22.5+ first." }
   $configPath = Join-Path $voiceRoot "bridge.config.local.json"
   if (-not (Test-Path -LiteralPath $configPath)) {
     $bytes = New-Object byte[] 32

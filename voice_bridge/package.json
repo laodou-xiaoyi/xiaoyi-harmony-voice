@@ -1,6 +1,6 @@
 {
   "name": "@local/xiaoyi-voice-bridge",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "private": true,
   "type": "module",
   "description": "Local WiFi HTTPS/USB voice bridge between the Xiaoyi phone app and desktop AI targets on Windows.",
@@ -16,6 +16,7 @@
     "index.js",
     "standalone.mjs",
     "workbuddy_desktop.js",
+    "orca_desktop.js",
     "reply_format.js",
     "bridge.config.example.json",
     "dictation.js",
@@ -36,7 +37,7 @@
   ],
   "scripts": {
     "start": "node standalone.mjs",
-    "test": "node test-dictation.mjs && node test-live-dictation.mjs && node test-reply-format.mjs && node test-registry.mjs && node test-workbuddy-desktop.mjs && node test-reply-engine.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
+    "test": "node test-dictation.mjs && node test-live-dictation.mjs && node test-reply-format.mjs && node test-registry.mjs && node test-workbuddy-desktop.mjs && node test-orca-desktop.mjs && node test-reply-engine.mjs && node test-chatgpt-desktop.mjs && node test-attachment-verify.mjs && node test-injector-registry.mjs && node test-tls-server.mjs && node test-http-features.mjs"
   },
   "dependencies": {
     "classic-level": "^1.4.1"

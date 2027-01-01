@@ -22,11 +22,11 @@ import { findNewDoubaoComposerImages, findNewDoubaoComposerFile } from "./doubao
 import { findNewImages, findNewFileCards } from "./attachment_verify.js"
 import { isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
 import { resolveWorkbuddyProjectsRoot, snapshotWorkbuddySessions, watchWorkbuddyReply } from "./workbuddy_desktop.js"
+import { resolveOrcaSessionDb, snapshotOrcaSessions, watchOrcaReply } from "./orca_desktop.js"
 import { cleanReplyForDisplay } from "./reply_format.js"
-
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.6"
+const BRIDGE_VERSION = "0.5.7"
 
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
@@ -43,7 +43,6 @@ const ATTACHMENT_TTL_MS = 24 * 60 * 60 * 1000
 // on demand so the bridge follows whichever conversation the user is viewing.
 const UI_SELECTION_STORAGE_KEY = Buffer.from("_dsh-app://app\u0000\u0001dsh.sessions.current", "utf8")
 const SESSION_ID_PATTERN = /^session-[0-9a-fA-F-]{36}$/
-
 function decodeChromiumLocalStorageValue(raw) {
   if (!raw || raw.length < 2) return null
   const encoding = raw[0]
@@ -100,7 +99,6 @@ function readBinaryBody(req, limit) {
     req.on("error", (error) => reject(error))
   })
 }
-
 function sendJson(res, status, value) {
   const body = JSON.stringify(value)
   res.writeHead(status, {
@@ -155,7 +153,6 @@ async function readJsonObject(req, res, allowEmpty = false) {
     return null
   }
 }
-
 function tokenMatches(supplied, expected) {
   if (!expected) return false
   const a = Buffer.from(String(supplied), "utf8")
@@ -167,7 +164,6 @@ function tokenMatches(supplied, expected) {
 function sha256Buffer(value) {
   return crypto.createHash("sha256").update(value).digest("hex")
 }
-
 // 只要前台是注册表识别到的 AI/聊天窗口，就走原对话流程；
 // 只有普通可编辑框（profile 为空）才进入实时听写。
 export function isLiveDictationEligible(profile) {
@@ -184,7 +180,6 @@ export function shouldStartLiveDictation(payload, profile) {
 export function isConfirmedAiTarget(profile) {
   return !!(profile && profile.send === true && profile.reply)
 }
-
 // 独立 WiFi 桥不能把 DSH 偷转到后台 CLI；配置了本机 DSH 桌面桥时必须走代理。
 export function shouldProxyDshDesktop(standalone, profile, config) {
   return !!(standalone && profile && profile.id === "dsh" && config && config.dshPluginUrl && config.dshPluginToken)
@@ -196,7 +191,6 @@ export function isLiveTextTooLong(text) {
 
 export function normalizeImagePrompt(value) { return String(value ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 500) }
 export function buildDshAttachmentPrompt(filePath, isImage = false, prompt = "") { const p = normalizeImagePrompt(prompt); return (isImage ? "看这张图片（read_image）：" : "看这个文件：") + filePath + (p ? "\n" + p : "") }
-
 export function apply(ctx, config) {
   const cfg = config ?? {}
   const port = Number(cfg.port) || 17890
@@ -272,7 +266,6 @@ export function apply(ctx, config) {
     inject: (text, options) => winInjector.inject(text, options),
     dispose: () => { winInjector.dispose(); uia.dispose() },
   })
-
   async function resolveTargetSession() {
     if (resolvingSelection) return resolvingSelection
     resolvingSelection = (async () => {
@@ -345,7 +338,6 @@ export function apply(ctx, config) {
       clearTimeout(timer)
     }
   }
-
   async function decideVoiceTarget(payload) {
     const target = await foregroundTarget()
     if (payload.requireAiTarget === true && !isConfirmedAiTarget(target.profile)) {
@@ -384,7 +376,6 @@ export function apply(ctx, config) {
   let replyRelayClosed = false
   // 上一次"没检测到可编辑文本框"等失败瞬间的现场快照（只读诊断用，不含输入内容）
   const replySleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
-
   function pruneHttpDedupe() {
     const now = Date.now()
     for (const [key, entry] of httpDedupe) {
@@ -570,7 +561,6 @@ export function apply(ctx, config) {
       if (dshExpectation === exp) dshExpectation = null
     }
   }
-
   // ---- UIA 通道：统一回复监听（策略由 profile 决定） ----
   function startUiaReplyWatch(requestId, text, { profile, baseline, mode = "text" }) {
     if (replyRelayClosed) return
@@ -599,9 +589,9 @@ export function apply(ctx, config) {
     })
   }
 
-  // WorkBuddy 桌面端是 Electron，界面不暴露 UIA 正文；发送走 SendInput，
-  // 回复从本地会话 JSONL 按本次 user_query 和 conversationRequestId 精准配对。
-  function startWorkbuddyReplyWatch(requestId, text, { profile, baseline, matchAnyUser = false, requireAttachment = false }) {
+  // 本地会话回复通道：WorkBuddy 读 JSONL，Orca 读 agent-session-domain.db；
+  // 发送走 SendInput，按本轮请求配对最终正文，不读取 Electron 界面差分。
+  function startLocalReplyWatch(requestId, text, { profile, baseline, matchAnyUser = false, requireAttachment = false }) {
     if (replyRelayClosed) return
     const name = profile.name
     const prev = uiaActiveJobs.get(profile.id)
@@ -622,10 +612,11 @@ export function apply(ctx, config) {
     }
     rememberDictationReply(job)
     uiaActiveJobs.set(profile.id, job)
-    console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply watch started requestId=" + requestId)
+    const watchReply = profile.reply && profile.reply.strategy === "orca-local" ? watchOrcaReply : watchWorkbuddyReply
+    console.log("[xiaoyi-voice-bridge] " + name + " desktop reply watch started requestId=" + requestId)
     const replyCfg = profile.reply || {}
-    watchWorkbuddyReply({
-      root: resolveWorkbuddyProjectsRoot(cfg),
+    watchReply({
+      root: resolveWorkbuddyProjectsRoot(cfg), dbPath: resolveOrcaSessionDb(cfg),
       baseline: baseline || {},
       text,
       job,
@@ -642,26 +633,25 @@ export function apply(ctx, config) {
         return
       }
       if (!result.ok) {
-        failDictReply(job, result.error || "读取WorkBuddy回复失败。", result.timeout === true)
-        console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply failed requestId=" + requestId + " timeout=" + (result.timeout === true))
+        failDictReply(job, result.error || "读取" + name + "回复失败。", result.timeout === true)
+        console.log("[xiaoyi-voice-bridge] " + name + " desktop reply failed requestId=" + requestId + " timeout=" + (result.timeout === true))
         return
       }
       job.state = "done"
       job.reply = result.text
-      job.reason = "workbuddy_desktop_" + (result.reason || "end_turn")
+      job.reason = (profile.id === "orca" ? "orca_local_" : "workbuddy_desktop_") + (result.reason || "end_turn")
       job.finishedAt = Date.now()
       job.timing = { doneMs: job.finishedAt - job.startedAt }
       job.partial = ""
-      console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply done requestId=" + requestId + " chars=" + result.text.length + " ms=" + job.timing.doneMs)
+      console.log("[xiaoyi-voice-bridge] " + name + " desktop reply done requestId=" + requestId + " chars=" + result.text.length + " ms=" + job.timing.doneMs)
     }).catch((error) => {
       if (job.state !== "pending") return
-      failDictReply(job, "读取WorkBuddy回复失败：" + (error && error.message ? error.message : String(error)), false)
-      console.log("[xiaoyi-voice-bridge] WorkBuddy desktop reply failed requestId=" + requestId + " code=exception")
+      failDictReply(job, "读取" + name + "回复失败：" + (error && error.message ? error.message : String(error)), false)
+      console.log("[xiaoyi-voice-bridge] " + name + " desktop reply failed requestId=" + requestId + " code=exception")
     }).finally(() => {
       if (uiaActiveJobs.get(profile.id) === job && job.state !== "pending") uiaActiveJobs.delete(profile.id)
     })
   }
-
   function dictationReplyView(job) {
     const base = { ok: true, requestId: job.requestId, target: job.target ?? null }
     if (job.targetName) base.targetName = job.targetName
@@ -748,7 +738,6 @@ export function apply(ctx, config) {
       console.error("[xiaoyi-voice-bridge] event handler failed", error)
     }
   })
-
   ctx.on("agent/assistant-stream", ({ agent, frame }) => {
     try {
       if (!active || !agent || !agent.session || agent.session.id !== active.sessionId) return
@@ -838,7 +827,6 @@ export function apply(ctx, config) {
       if (tmpDir) try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
     }
   }
-
   async function submitImage(hwnd, profileId, prompt, doubao = false) {
     if (!prompt) return doubao ? winInjector.submitDoubaoEnter(hwnd) : winInjector.submitEnter(hwnd, profileId)
     const pr = await winInjector.inject(prompt, { autoSubmit: true }); return (pr && pr.ok === true && pr.submitted === true) ? { ok: true } : { ok: false }
@@ -937,7 +925,7 @@ export function apply(ctx, config) {
       console.log("[xiaoyi-voice-bridge] generic image submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + (blind ? " blind=true" : "") + (prompt ? " prompt=" + prompt.length : ""))
       if (profile.reply) {
         if (profile.reply.strategy === "workbuddy-local") {
-          startWorkbuddyReplyWatch(requestId, "", {
+          startLocalReplyWatch(requestId, "", {
             profile,
             baseline: job.workbuddyBaseline || after || preSnap,
             matchAnyUser: true,
@@ -1010,7 +998,7 @@ export function apply(ctx, config) {
       console.log("[xiaoyi-voice-bridge] generic file submitted requestId=" + requestId + " target=" + profile.id + " hwnd=" + hwnd + " bytes=" + fileData.length + (blind ? " blind=true" : "") + (prompt ? " prompt=" + prompt.length : ""))
       if (profile.reply) {
         if (profile.reply.strategy === "workbuddy-local") {
-          startWorkbuddyReplyWatch(requestId, "", {
+          startLocalReplyWatch(requestId, "", {
             profile,
             baseline: job.workbuddyBaseline || after || preSnap,
             matchAnyUser: true,
@@ -1033,7 +1021,6 @@ export function apply(ctx, config) {
       if (tmpDir) try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
     }
   }
-
   ctx.effect(() => {
     const requestHandler = async (req, res) => {
       try {
@@ -1363,8 +1350,10 @@ export function apply(ctx, config) {
                 return
               }
             }
-            if (targetProfile && targetProfile.reply && targetProfile.reply.strategy === "workbuddy-local") {
-              workbuddyBaseline = snapshotWorkbuddySessions(resolveWorkbuddyProjectsRoot(cfg))
+            const localStrategy = targetProfile && targetProfile.reply ? targetProfile.reply.strategy : ""
+            if (localStrategy === "workbuddy-local" || localStrategy === "orca-local") {
+              workbuddyBaseline = localStrategy === "orca-local" ? snapshotOrcaSessions(resolveOrcaSessionDb(cfg)) : snapshotWorkbuddySessions(resolveWorkbuddyProjectsRoot(cfg))
+              if (localStrategy === "orca-local" && !workbuddyBaseline) { sendJson(res, 503, { ok: false, state: "error", code: "ORCA_DB_UNAVAILABLE", error: "读不到 Orca 本地会话库，未发送。" }); return }
             }
           }
           const armedDsh = standalone ? null : armDshExpectation(payload)
@@ -1400,8 +1389,8 @@ export function apply(ctx, config) {
           if (success && profile && profile.channel === "uia" && profile.reply) {
             const requestId = String(body.requestId || payload.requestId || "")
             if (requestId) {
-              if (profile.reply.strategy === "workbuddy-local") {
-                startWorkbuddyReplyWatch(requestId, payload.text, { profile, baseline: workbuddyBaseline })
+              if (profile.reply.strategy === "workbuddy-local" || profile.reply.strategy === "orca-local") {
+                startLocalReplyWatch(requestId, payload.text, { profile, baseline: workbuddyBaseline })
               } else {
                 startUiaReplyWatch(requestId, payload.text, { profile, baseline, mode: "text" })
               }

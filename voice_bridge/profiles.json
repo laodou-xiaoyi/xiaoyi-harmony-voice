@@ -67,6 +67,17 @@
       "send": true,
       "reply": {"strategy":"baseline-diff","pollMs":300,"stablePolls":3,"ignoreLineRegex":"^(今天|昨天|星期[一二三四五六日天])\\s*\\d{1,2}:\\d{2}$|^由 AI 生成$"},
       "attachments": {"image":true,"file":true,"flow":"generic"}
+    },
+    {
+      "id": "orca",
+      "name": "Orca",
+      "channel": "uia",
+      "verified": true,
+      "match": {"exe":["Orca.exe"],"titleContains":["Orca"]},
+      "focus": {"controlType":"ControlType.Edit","frameworkId":"Chrome","classNameContains":["tiptap","ProseMirror"]},
+      "send": true,
+      "reply": {"strategy":"orca-local","pollMs":300,"timeoutMs":420000},
+      "attachments": {"image":false,"file":false}
     }
   ]
 }

@@ -14,9 +14,7 @@
 Windows 模式需要 pyaudiowpatch。虚拟麦克风推荐安装 VB-CABLE；
 未安装时仍可先验证“电脑声音 -> 手机扬声器”方向。
 """
-
 from __future__ import annotations
-
 import argparse
 import math
 import queue
@@ -25,9 +23,7 @@ import sys
 import threading
 import time
 from typing import Any
-
 import numpy as np
-
 try:
     import pyaudiowpatch as pyaudio
 except ImportError:  # pragma: no cover - 由运行环境决定
@@ -323,7 +319,6 @@ class PhoneAudioBridge:
                 has_client = bool(self.speaker_clients)
             if has_client and time.monotonic() - self.last_speaker_send >= 0.8:
                 self.send_to_phone(silence)
-
     def run(self) -> None:
         self.listen(MIC_PORT, self.handle_mic)
         self.listen(SPK_PORT, self.handle_speaker)

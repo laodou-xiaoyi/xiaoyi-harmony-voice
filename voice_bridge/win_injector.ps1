@@ -612,7 +612,6 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies System.Drawing
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-
 function Get-FocusSnapshot {
   try {
     $fe = [System.Windows.Automation.AutomationElement]::FocusedElement
@@ -633,7 +632,6 @@ function Get-FocusSnapshot {
     }
   } catch { return $null }
 }
-
 function Test-EditableElement($fe) {
   if ($null -eq $fe) { return $false }
   try {
@@ -654,7 +652,6 @@ function Test-EditableElement($fe) {
   } catch {}
   return $false
 }
-
 function Get-EditableFocus([long]$expectedHwnd, [uint32]$fgPid) {
   for ($attempt = 0; $attempt -lt 8; $attempt++) {
     try {
@@ -674,7 +671,6 @@ function Get-EditableFocus([long]$expectedHwnd, [uint32]$fgPid) {
   }
   return $null
 }
-
 # 通用"整窗焦点"兜底：给 UIA 读不到内部控件的 Chromium 壳应用（如 WorkBuddy）。
 # 只有注册表 profile 显式声明 focusFallback="window" 才认：焦点=带键盘焦点的顶层窗口本身。
 function Test-WindowProfileMatch([long]$expectedHwnd, [uint32]$fgPid) {
@@ -686,7 +682,6 @@ function Test-WindowProfileMatch([long]$expectedHwnd, [uint32]$fgPid) {
     return $true
   } catch { return $false }
 }
-
 function Test-SameFocusedIdentity($snap, [long]$expectedHwnd, [uint32]$fgPid) {
   if ($null -eq $snap) { return $false }
   try {
@@ -698,7 +693,6 @@ function Test-SameFocusedIdentity($snap, [long]$expectedHwnd, [uint32]$fgPid) {
     return ($null -ne $now -and $now.RuntimeId -eq $snap.RuntimeId -and $now.ProcessId -eq $snap.ProcessId -and $now.NativeWindowHandle -eq $snap.NativeWindowHandle -and (Test-EditableElement $now.Element))
   } catch { return $false }
 }
-
 function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
   try {
     # 整窗焦点兜底：UIA 焦点元素是 Window / Document / 拿不到，都不看；
@@ -706,7 +700,6 @@ function Test-WindowFocusFallback($snap, [long]$expectedHwnd, [uint32]$fgPid) {
     return (Test-WindowProfileMatch $expectedHwnd $fgPid)
   } catch { return $false }
 }
-
 function Get-ControlText($element) {
   if ($null -eq $element) { return "" }
   try {
@@ -722,7 +715,6 @@ function Get-ControlText($element) {
   } catch {}
   return ""
 }
-
 $tabChar = [string][char]9
 # 内置 profiles.json + 用户 profiles.local.json 覆盖/追加/禁用；每次解析前检查 mtime，无需重启桥。
 $script:profiles = @()

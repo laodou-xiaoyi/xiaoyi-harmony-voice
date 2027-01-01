@@ -12,7 +12,6 @@ import {
   DEFAULT_BRIDGE_PUBLIC_KEY_PIN,
   DEFAULT_BRIDGE_CA_PEM
 } from '../common/BridgeSecurity';
-
 const PREFS_NAME: string = 'xiaoyi_config';
 const REPLY_TIMEOUT_MS: number = 430000;
 const PCM_RING_BYTES: number = 4 * 1024 * 1024;
@@ -39,7 +38,6 @@ interface SubmitResp {
   error?: string;
   code?: string;
 }
-
 interface LiveStartResp {
   ok?: boolean;
   live?: boolean;
@@ -65,7 +63,6 @@ interface VocabRow {
   used: number;
   at: number;
 }
-
 @Entry
 @Component
 struct Index {
@@ -133,7 +130,6 @@ struct Index {
       }
     }
   }
-
   onBackPress(): boolean {
     if (this.showSettings) { this.showSettings = false; return true; }
     if (this.showVocab) { this.showVocab = false; return true; }
@@ -172,7 +168,6 @@ struct Index {
       this.status = '打开 USB 音响失败：' + err.code + ' ' + err.message;
     }
   }
-
   aboutToDisappear(): void {
     this.pageDisposed = true;
     this.endLiveSession(true);
@@ -220,7 +215,6 @@ struct Index {
       if (t) { this.token = t; }
     } catch (e) {}
   }
-
   private saveBridgeSettings(): void {
     let url = this.setUrl.trim();
     while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
@@ -271,7 +265,6 @@ struct Index {
     } catch (e) {}
     this.scheduleAsrRefresh();
   }
-
   private escapeRegExp(s: string): string {
     return s.replace(new RegExp('[.*+?^${}()|[\\]\\\\]', 'g'), '\\$&');
   }
@@ -325,7 +318,6 @@ struct Index {
     this.vocabRows = list;
     this.saveVocab();
   }
-
   private addVocab(): void {
     let f = this.newFrom.trim(); let t = this.newTo.trim();
     if (f.length < 2) { this.status = '左边至少要 2 个字。'; return; }
@@ -366,7 +358,6 @@ struct Index {
     this.saveVocab();
     this.status = '纠错词库已清空。';
   }
-
   // ---------- 引擎初始化（TTS 失败不拖死 ASR） ----------
   private async initAll(): Promise<void> {
     try {
@@ -520,7 +511,6 @@ struct Index {
     };
     this.asrEngine.setListener(listener);
   }
-
   private asrHotwords(): string[] {
     let out: string[] = ['小逸'];
     for (let i = 0; i < this.vocabRows.length; i++) {
@@ -551,7 +541,6 @@ struct Index {
       await this.initAsr();
     } catch (e) { this.status = '热词更新失败，重启应用后恢复'; }
   }
-
   private clearAsrRotateTimer(): void {
     if (this.asrRotateTimer >= 0) { clearTimeout(this.asrRotateTimer); this.asrRotateTimer = -1; }
     this.asrRotating = false;
@@ -596,7 +585,6 @@ struct Index {
       else { this.listening = false; this.phase = 'ready'; this.status = '开始识别失败:' + err.code; }
     }
   }
-
   private async ensureMicPermission(): Promise<boolean> {
     try {
       let at = abilityAccessCtrl.createAtManager();
@@ -656,7 +644,6 @@ struct Index {
     }
     this.startRecognitionSegment(false);
   }
-
   private startExplicitLiveDictation(): void {
     if (this.phase !== 'ready' || this.liveSync) return;
     this.onTalkClick(true);
@@ -713,7 +700,6 @@ struct Index {
     }
     this.status = this.attachmentReadyStatus() || '已清除，重新说吧';
   }
-
   private sendEditedTranscript(): void {
     if (this.liveSync) return;
     if (this.phase !== 'editing' && this.phase !== 'ready') return;
@@ -733,7 +719,6 @@ struct Index {
 
   private pendingAttachmentKind(): string { return this.hasPendingPhoto ? '照片' : (this.hasPendingFile ? '文件' : ''); }
   private attachmentReadyStatus(): string { return this.hasPendingPhoto ? '照片已拍好 · 请说或输入你想让小逸看什么，再点发送' : (this.hasPendingFile ? '文件已选好 · 请说或输入你想让小逸看什么，再点发送' : ''); }
-
   private cancelPendingPhoto(): void {
     this.pendingPhoto = null; this.hasPendingPhoto = false; this.phase = 'ready';
     this.status = this.hasUnsentTranscript() ? '已取消照片，文字还在，可继续改或发送' : '已取消这张照片，没有发送';
@@ -747,7 +732,6 @@ struct Index {
   private canEditTranscript(): boolean {
     return this.phase === 'listening' || this.phase === 'editing' || this.phase === 'ready';
   }
-
   private showClearButton(): boolean {
     // 实时听写会跨多段累积，清除键容易误删整篇；听写中只允许逐字修改。
     if (this.liveSync) return false;
@@ -784,7 +768,6 @@ struct Index {
     }
     if (this.phase === 'ready') this.onTalkClick(false);
   }
-
   private transcriptDisplay(): string {
     return this.transcript ? ('你：' + this.transcript) : '说的话显示在这里，可修改…';
   }
@@ -813,7 +796,6 @@ struct Index {
     s = s.replace(/\n{3,}/g, '\n\n');
     return s.trim();
   }
-
   // 朗读前把 Markdown、项目符号和链接语法清掉，并处理数字和单位；
   // 同时供回声检测使用，避免连续模式下把手机自己的朗读当成用户说话。
   private cleanForSpeech(input: string): string {
@@ -872,7 +854,6 @@ struct Index {
       });
     }
   }
-
   private pushPcm(buffer: ArrayBuffer): void {
     let bytes = new Uint8Array(buffer);
     for (let i = 0; i < bytes.length; i++) {
@@ -928,7 +909,6 @@ struct Index {
       this.status = '麦克风启动失败:' + err.code + ' ' + err.message;
     }
   }
-
   private fixName(t: string): string {
     let s = t;
     let bad: string[] = ['小易', '小叶', '小姨', '小艺', '小译', '晓易', '晓译', '小义', '小意', '小亿', '小毅', '小依'];
@@ -943,7 +923,6 @@ struct Index {
   private sleep(ms: number): Promise<void> {
     return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
   }
-
   private errorFromBody(raw: string, fallback: string): string {
     try {
       let o = JSON.parse(raw) as SubmitResp;
@@ -1014,7 +993,6 @@ struct Index {
       client.destroy();
     }
   }
-
   private scheduleLiveSync(finalNow: boolean): void {
     if (!this.liveSync || !this.liveSessionId || this.pageDisposed || this.aiSuspended) return;
     this.livePending = true;
@@ -1133,7 +1111,6 @@ struct Index {
     this.phase = 'ready';
     this.status = message;
   }
-
   private async endLiveSession(silent: boolean = true): Promise<void> {
     this.clearAsrRotateTimer();
     let sid = this.liveSessionId;
@@ -1197,7 +1174,6 @@ struct Index {
     }
     return opts;
   }
-
   private async testBridgeSettings(): Promise<void> {
     let url = this.setUrl.trim();
     while (url.endsWith('/')) { url = url.substring(0, url.length - 1); }
@@ -1353,7 +1329,6 @@ struct Index {
       client.destroy();
     }
   }
-
   private async readUriBuffer(uri: string, maxBytes: number, what: string): Promise<ArrayBuffer> {
     let file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
     try {
@@ -1393,7 +1368,6 @@ struct Index {
       this.status = keepDraft && this.transcript.trim() ? '文件已选好 · 可修改说明，改好点“发送文件 + 说明”' : '文件已选好 · 请说或输入你想让小逸看什么，再点发送';
     } catch (e) { let err = e as BusinessError; this.status = '选文件失败:' + err.code + ' ' + err.message; this.phase = 'ready'; }
   }
-
   private async takePhoto(facing: string): Promise<void> {
     if (this.phase !== 'ready' || this.liveSync) return;
     try {
@@ -1426,7 +1400,6 @@ struct Index {
     let buf: ArrayBuffer = this.pendingFileBuf;
     await this.sendAttachment('/voice/file', buf, 'application/octet-stream', prompt, '[文件] ' + this.pendingFileName + ' ' + prompt, '文件发送');
   }
-
   private async sendAttachment(pathBase: string, body: ArrayBuffer, contentType: string, prompt: string, caption: string, failLabel: string): Promise<void> {
     let isImage = pathBase === '/voice/image';
     this.phase = 'thinking'; this.transcript = caption; this.sentTranscriptBaseline = '';
@@ -1507,7 +1480,6 @@ struct Index {
     this.activeTtsRequestId = ''; if (this.ttsEngine) { try { this.ttsEngine.stop(); } catch (e) {} }
     this.phase = 'ready'; this.status = '已停止朗读 · 可以继续说话';
   }
-
   // ---------- 界面 ----------
   @Builder
   SettingsPanel() {
@@ -1577,7 +1549,6 @@ struct Index {
       }.width('90%').margin({ bottom: 8 })
     }.width('100%').margin({ top: 16 }).alignItems(HorizontalAlign.Center)
   }
-
   build() {
     Column({ space: 0 }) {
       Row({ space: 6 }) {
@@ -1597,7 +1568,6 @@ struct Index {
             .onClick(() => { this.leaveLiveDictation(); })
         }.width('100%').justifyContent(FlexAlign.Start).margin({ bottom: 10 })
       }
-
       if (this.showSettings) {
         this.SettingsPanel()
       } else if (this.showVocab) {
@@ -1631,7 +1601,6 @@ struct Index {
                 .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
                 .backgroundColor('#142723').borderRadius(16).border({ width: 1, color: '#294C42' })
             }
-
             if (!this.liveSync) {
               if (this.reply && this.reply.length > 140) {
                 Text('回复较长，在回复卡片内上下滑动可看全文').fontSize(12).fontColor('#7E9C96').width('100%').padding({ left: 4 })
@@ -1671,7 +1640,6 @@ struct Index {
               .onClick(() => { this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 })
         }
-
         Text('小逸语音助手 · 鸿蒙版 2.2.14\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; })
