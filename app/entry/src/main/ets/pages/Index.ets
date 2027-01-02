@@ -1269,6 +1269,7 @@ struct Index {
     let extra: Record<string, Object> = { 'speed': 1.0, 'volume': 2, 'pitch': 1, 'languageContext': 'zh-CN', 'audioType': 'pcm' };
     let params: textToSpeech.SpeakParams = { requestId: 'tts-' + Date.now() + '-' + (this.seq++), extraParams: extra };
     this.activeTtsRequestId = params.requestId;
+    console.info('[XiaoyiVoice] tts speak chars=' + spoken.length + ' queue=' + this.ttsQueue.length);
     try { this.ttsEngine.speak(spoken, params); } catch (e) { this.activeTtsRequestId = ''; this.ttsSpeechStopped = true; this.ttsQueue = []; this.phase = 'ready'; this.status = '朗读启动失败，回复文字仍在手机上。'; } }
   private stopSpeaking(): void {
     if (this.phase !== 'speaking') return;

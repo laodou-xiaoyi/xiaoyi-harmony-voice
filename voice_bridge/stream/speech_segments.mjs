@@ -52,3 +52,11 @@ export function speechSegments(input, final = false) {
   }
   return out.filter(Boolean)
 }
+
+export function mergeSpeechText(prev, next) {
+  const a = clean(prev), b = clean(next)
+  if (!a) return b
+  if (!b || a.endsWith(b)) return a
+  if (b.startsWith(a)) return b
+  return a + "\n" + b
+}

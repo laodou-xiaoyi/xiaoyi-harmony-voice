@@ -110,4 +110,23 @@ assert.equal(doubaoFocusedSnapshotOk({ focused: { enabled: true } }), false)
   assert.ok(job.progressAt >= job.watchStartedAt)
 }
 
+// 整轮结束时，桌面窗口可能把前两句进度块收起，只剩最终第三句；朗读文本不能丢前两句或第三句。
+{
+  const profile = { id: "chatgpt-desktop", name: "ChatGPT", reply: { strategy: "chatgpt-desktop", pollMs: 1, stablePolls: 2, timeoutMs: 1000 } }
+  const doc = (...blocks) => ["你说：", "测试三轮", ...blocks.flatMap(b => ["ChatGPT 说：", b, "复制消息"])].join("\n")
+  const snaps = [
+    { ok: true, hwnd: 1, text: doc("第一句。"), buttonRects: [{ name: "停止" }] },
+    { ok: true, hwnd: 1, text: doc("第一句。", "第二句。"), buttonRects: [{ name: "停止" }] },
+    { ok: true, hwnd: 1, text: doc("第三句。"), buttonRects: [] },
+    { ok: true, hwnd: 1, text: doc("第三句。"), buttonRects: [] },
+  ]
+  let index = 0
+  const job = { requestId: "stream-collapse-01", state: "pending", partial: "", reply: "", startedAt: Date.now(), watchStartedAt: Date.now() }
+  await watchUiaReply({ job, profile, uia: { snapshot: async () => snaps[Math.min(index++, snaps.length - 1)] }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "测试三轮", timeoutMs: 1000, sleep: async () => {} })
+  assert.equal(job.state, "done")
+  assert.equal(job.reply, "第三句。")
+  assert.equal(job.speechText, "第一句。\n第二句。\n第三句。")
+  assert.equal(speechSegments(job.speechText, true).length, 3)
+}
+
 console.log("REPLY_ENGINE_TESTS_PASS")
