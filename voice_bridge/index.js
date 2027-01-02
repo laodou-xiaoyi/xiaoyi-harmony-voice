@@ -24,6 +24,7 @@ import { isChatGptDesktopGenerating } from "./chatgpt_desktop_extract.js"
 import { resolveWorkbuddyProjectsRoot, snapshotWorkbuddySessions, watchWorkbuddyReply } from "./workbuddy_desktop.js"
 import { resolveOrcaSessionDb, snapshotOrcaSessions, watchOrcaReply } from "./orca_desktop.js"
 import { cleanReplyForDisplay } from "./reply_format.js"
+import { speechSegments } from "./stream/speech_segments.mjs"
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
 const BRIDGE_VERSION = "0.6.0"
@@ -489,7 +490,7 @@ export function apply(ctx, config) {
       console.log("[xiaoyi-voice-bridge] dsh expectation superseded " + dshExpectation.requestId)
       dshExpectation = null
     }
-    const job = { requestId, target: "dsh", targetName: "DSH", state: "pending", partial: "", reply: "", error: "", timeout: false, startedAt: Date.now() }
+    const job = { requestId, target: "dsh", targetName: "DSH", state: "pending", partial: "", speechText: "", progressAt: Date.now(), reply: "", error: "", timeout: false, startedAt: Date.now() }
     rememberDictationReply(job)
     dshExpectation = { requestId, text, afterSeq: dshEventSeq, registeredAt: Date.now(), bound: false, sessionId: null, turn: null, texts: [], timer: null, job }
     return dshExpectation
@@ -502,8 +503,7 @@ export function apply(ctx, config) {
     if (job && job.state !== "done" && job.state !== "error") dictationReplyJobs.delete(exp.requestId)
   }
   function beginDshTimeout(exp) {
-    if (!exp || exp.timer) return
-    const remaining = Math.max(0, DICT_REPLY_TIMEOUT_MS - (Date.now() - exp.registeredAt))
+    if (!exp) return; if (exp.timer) { clearTimeout(exp.timer); exp.timer = null }
     exp.timer = setTimeout(() => {
       exp.timer = null
       if (dshExpectation === exp) dshExpectation = null
@@ -512,7 +512,7 @@ export function apply(ctx, config) {
       if (job.state === "done" || job.state === "error") return
       failDictReply(job, "等待DSH回复超时（" + DICT_REPLY_TIMEOUT_MINUTES + "分钟），请到电脑查看。", true)
       console.log("[xiaoyi-voice-bridge] dictate reply timeout requestId=" + exp.requestId + " target=dsh")
-    }, remaining)
+    }, DICT_REPLY_TIMEOUT_MS)
     if (exp.timer.unref) exp.timer.unref()
   }
   function observeDshSessionEvent(session, event, seq) {
@@ -542,8 +542,7 @@ export function apply(ctx, config) {
     if (event.type === "assistant/message" && event.data.turn === exp.turn) {
       const text = extractContentText(event.data.message && event.data.message.content)
       if (text.trim()) {
-        exp.texts.push(text)
-        job.partial = exp.texts.join("\n").trim()
+        exp.texts.push(text); job.partial = exp.texts.join("\n").trim(); job.speechText = job.partial; job.progressAt = Date.now(); beginDshTimeout(exp)
       }
       return
     }
@@ -552,7 +551,7 @@ export function apply(ctx, config) {
       const reason = (event.data.reason && event.data.reason.kind) || null
       if (reply) {
         job.state = "done"
-        job.reply = reply
+        job.reply = reply; job.speechText = job.partial || reply
         job.reason = reason
         job.finishedAt = Date.now()
         console.log("[xiaoyi-voice-bridge] dictate reply done requestId=" + exp.requestId + " target=dsh chars=" + reply.length + " ms=" + (Date.now() - job.startedAt))
@@ -628,7 +627,7 @@ export function apply(ctx, config) {
       pollMs: Number.isFinite(Number(replyCfg.pollMs)) ? Number(replyCfg.pollMs) : 300,
       matchAnyUser,
       requireAttachment,
-      onPartial: (partial) => { if (job.state === "pending") job.partial = partial },
+      onPartial: (partial) => { if (job.state === "pending") { job.partial = partial; job.speechText = partial; job.progressAt = Date.now() } },
     }).then((result) => {
       if (job.state !== "pending") return
       if (result.closed) {
@@ -641,7 +640,7 @@ export function apply(ctx, config) {
         return
       }
       job.state = "done"
-      job.reply = result.text
+      job.reply = result.text; job.speechText = job.partial || result.text
       job.reason = (profile.id === "orca" ? "orca_local_" : "workbuddy_desktop_") + (result.reason || "end_turn")
       job.finishedAt = Date.now()
       job.timing = { doneMs: job.finishedAt - job.startedAt }
@@ -657,14 +656,14 @@ export function apply(ctx, config) {
   }
   function dictationReplyView(job) {
     const base = { ok: true, requestId: job.requestId, target: job.target ?? null }
-    if (job.targetName) base.targetName = job.targetName
+    if (job.targetName) base.targetName = job.targetName; if (job.progressAt) base.progressAt = job.progressAt
     if (job.state === "done") {
-      return { ...base, state: "done", reply: cleanReplyForDisplay(job.reply), reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
+      return { ...base, state: "done", reply: cleanReplyForDisplay(job.reply), speechSegments: speechSegments(cleanReplyForDisplay(job.speechText || job.partial || job.reply), true), reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
     }
     if (job.state === "error") {
       return { ...base, ok: false, state: job.timeout ? "timeout" : "error", error: job.error || "读取回复失败" }
     }
-    if (job.partial) base.partial = cleanReplyForDisplay(job.partial)
+    if (job.partial) base.partial = cleanReplyForDisplay(job.partial); if (job.speechText || job.partial) base.speechSegments = speechSegments(cleanReplyForDisplay(job.speechText || job.partial), false)
     return { ...base, state: "waiting" }
   }
 
@@ -720,7 +719,7 @@ export function apply(ctx, config) {
           const reply = finished.texts.join("\n").trim()
           if (reply) {
             finished.state = "done"
-            finished.reply = reply
+            finished.reply = reply; finished.speechText = finished.partial || reply
             finished.reason = reason || null
             finished.doneAt = Date.now()
           } else if (reason && reason !== "completed") {
@@ -760,6 +759,7 @@ export function apply(ctx, config) {
           liveStats.textChars += chunk.text.length
           if (!active.partial) active.firstPartialAt = Date.now()
           active.partial = (active.partial || "") + chunk.text
+          active.speechText = active.partial; active.progressAt = Date.now(); if (Date.now() - (active.deadlineTouchedAt || 0) >= 5000) { active.deadlineTouchedAt = active.progressAt; armDshJobTimeout(active) }
         }
       }
     } catch (error) {
@@ -1430,13 +1430,14 @@ export function apply(ctx, config) {
           }
           if (!legacyJob) { sendJson(res, 404, { ok: false, state: "error", error: "unknown requestId" }); return }
           const base = { ok: true, requestId, target: "dsh", targetName: "DSH / DeepSeek" }
-          if (legacyJob.state === "done") sendJson(res, 200, { ...base, state: "done", reply: cleanReplyForDisplay(legacyJob.reply), reason: legacyJob.reason ?? null })
+          const extra = { progressAt: legacyJob.progressAt || legacyJob.startedAt, speechSegments: speechSegments(cleanReplyForDisplay(legacyJob.speechText || legacyJob.partial || legacyJob.reply || ""), legacyJob.state === "done") }
+          if (legacyJob.state === "done") sendJson(res, 200, { ...base, ...extra, state: "done", reply: cleanReplyForDisplay(legacyJob.reply), reason: legacyJob.reason ?? null })
           else if (legacyJob.state === "error") sendJson(res, 200, { ...base, ok: false, state: legacyJob.timeout ? "timeout" : "error", error: legacyJob.error || "读取回复失败" })
           else if (legacyJob.partial) {
             const partial = cleanReplyForDisplay(legacyJob.partial)
-            sendJson(res, 200, { ...base, state: "partial", text: partial, partial })
+            sendJson(res, 200, { ...base, ...extra, state: "partial", text: partial, partial })
           }
-          else sendJson(res, 200, { ...base, state: "waiting" })
+          else sendJson(res, 200, { ...base, ...extra, state: "waiting" })
           return
         }
         if (req.method === "POST" && url.pathname === "/voice/image") {

@@ -7,6 +7,7 @@ import {
   doubaoFocusedSnapshotOk,
   watchUiaReply,
 } from "./reply_engine.js"
+import { speechSegments } from "./stream/speech_segments.mjs"
 
 assert.equal(normalizeComparable("  a\r\nb  "), "a\nb")
 
@@ -87,6 +88,26 @@ assert.equal(doubaoFocusedSnapshotOk({ focused: { enabled: true } }), false)
   await watchUiaReply({ job, profile: chatgptProfile, uia: { snapshot: async () => imageReply }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "", mode: "image", timeoutMs: 1000, sleep: async () => {} })
   assert.equal(job.state, "done")
   assert.equal(job.reply, "图片回答")
+}
+
+// 流式进度：生成中的每一段文字进入 partial/speechText；只要仍在生成，超时就顺延。
+{
+  assert.deepEqual(speechSegments("第一句。第二", false), ["第一句。"])
+  assert.deepEqual(speechSegments("第一句。第二句。", false), ["第一句。", "第二句。"])
+  assert.deepEqual(speechSegments("第一句。第二句。尾巴", true), ["第一句。", "第二句。", "尾巴"])
+  const profile = { id: "chatgpt-desktop", name: "ChatGPT", reply: { strategy: "chatgpt-desktop", pollMs: 1, stablePolls: 2, timeoutMs: 35 } }
+  const generatingText = ["你说：", "测试流式", "ChatGPT 说：", "第一句进度。", "正在思考", "复制消息"].join("\n")
+  const finalText = ["你说：", "测试流式", "ChatGPT 说：", "第一句进度。", "复制消息", "ChatGPT 说：", "第二句完成。", "复制消息"].join("\n")
+  const snaps = []
+  for (let i = 0; i < 7; i++) snaps.push({ ok: true, hwnd: 1, text: generatingText, buttonRects: [{ name: "停止", off: false, offscreen: false }] })
+  snaps.push({ ok: true, hwnd: 1, text: finalText, buttonRects: [] }, { ok: true, hwnd: 1, text: finalText, buttonRects: [] })
+  let index = 0
+  const job = { requestId: "stream-watch-01", state: "pending", partial: "", reply: "", startedAt: Date.now(), watchStartedAt: Date.now() }
+  await watchUiaReply({ job, profile, uia: { snapshot: async () => snaps[Math.min(index++, snaps.length - 1)] }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "测试流式", timeoutMs: 35, sleep: async () => { await new Promise(r => setTimeout(r, 8)) } })
+  assert.equal(job.state, "done")
+  assert.equal(job.reply, "第二句完成。")
+  assert.equal(job.speechText, "第一句进度。\n第二句完成。")
+  assert.ok(job.progressAt >= job.watchStartedAt)
 }
 
 console.log("REPLY_ENGINE_TESTS_PASS")

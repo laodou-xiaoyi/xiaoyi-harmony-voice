@@ -143,10 +143,10 @@ export function processWorkbuddyLine(state, rawLine, expectedText, options = {})
   const provider = obj.providerData && typeof obj.providerData === "object" ? obj.providerData : {}
   const requestId = String(provider.conversationRequestId || provider.conversation_request_id || "")
   const sameTurn = !state.conversationRequestId || requestId === state.conversationRequestId
-  if (obj.type === "message" && obj.role === "assistant" && sameTurn && obj.status !== "streaming" && obj.status !== "in_progress") {
+  if (obj.type === "message" && obj.role === "assistant" && sameTurn) {
     const text = extractWorkbuddyAssistantText(obj.content)
     if (text) {
-      state.assistantTexts.push(text)
+      if (obj.status !== "streaming" && obj.status !== "in_progress") state.assistantTexts.push(text)
       state.lastAssistant = text
     }
     return state
@@ -198,8 +198,9 @@ export async function watchWorkbuddyReply({
     states.set(filePath, { offset: Number(size) || 0, buffer: "", turn: createWorkbuddyTurnState() })
   }
   const limitMs = Number.isFinite(timeoutMs) ? timeoutMs : 420000
-  const deadline = Date.now() + limitMs
+  let deadline = Date.now() + limitMs
   const candidates = new Map()
+  let lastAssistantSeen = "", streamedText = ""
 
   while (!closed() && (!job || job.state === "pending")) {
     const files = listWorkbuddySessionFiles(root)
@@ -262,9 +263,11 @@ export async function watchWorkbuddyReply({
       if (ready && best.state.done) {
         return { ok: true, text: best.state.lastAssistant, reason: best.state.stopReason || "end_turn", sessionFile: best.filePath }
       }
-      if (best.state.lastAssistant && job && job.partial !== best.state.lastAssistant) {
-        job.partial = best.state.lastAssistant
-        try { onPartial(best.state.lastAssistant) } catch {}
+      if (best.state.lastAssistant && job && best.state.lastAssistant !== lastAssistantSeen) {
+        if (streamedText && lastAssistantSeen && best.state.lastAssistant.startsWith(lastAssistantSeen)) streamedText = streamedText.slice(0, streamedText.length - lastAssistantSeen.length)
+        lastAssistantSeen = best.state.lastAssistant; streamedText = (streamedText ? streamedText + "\n" : "") + lastAssistantSeen
+        job.partial = streamedText; job.progressAt = Date.now(); deadline = Date.now() + limitMs
+        try { onPartial(streamedText) } catch {}
       }
     }
     if (Date.now() >= deadline) break

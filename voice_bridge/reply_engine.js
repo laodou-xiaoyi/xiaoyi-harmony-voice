@@ -135,7 +135,7 @@ export function extractReply(snapshot, baseline, { profile, questionText, mode }
   }
   if (strategy === "chatgpt-desktop") {
     const r = extractChatGptDesktopReply(snapshot, baseline, questionText, mode)
-    return { ok: r.ok, text: r.text, reason: r.reason, entryCount: r.entryCount, generating: r.generating === true }
+    return { ok: r.ok, text: r.text, streamText: r.streamText, reason: r.reason, entryCount: r.entryCount, generating: r.generating === true }
   }
   return extractBaselineDiffReply(snapshot, baseline, { questionText, profile })
 }
@@ -153,7 +153,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
   const pollMs = reply.pollMs ?? 300
   const stablePolls = reply.stablePolls ?? 3
   const limitMs = Number.isFinite(timeoutMs) ? timeoutMs : (reply.timeoutMs ?? 420000)
-  const deadline = Date.now() + limitMs
+  let deadline = Date.now() + limitMs
   const name = profile && profile.name ? profile.name : "AI"
   const hasHwnd = !!(baseline && Number.isFinite(baseline.hwnd) && baseline.hwnd > 0)
   const titleContains = !hasHwnd && profile && profile.match && profile.match.titleContains ? profile.match.titleContains : []
@@ -192,14 +192,19 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
           log("[xiaoyi-voice-bridge] reply rejected requestId=" + job.requestId + " target=" + (profile && profile.id) + " reason=" + parsed.reason)
           return
         }
-        if (parsed.ok && parsed.text && !parsed.generating) {
+        const streamText = parsed.streamText || parsed.text || ""
+        if (parsed.generating) {
+          deadline = Date.now() + limitMs; job.progressAt = Date.now()
+          if (parsed.ok && streamText) { if (!firstAnswerSeenAt) firstAnswerSeenAt = Date.now(); job.partial = streamText; job.speechText = streamText }
+          last = ""; stable = 0
+        } else if (parsed.ok && parsed.text) {
           if (!firstAnswerSeenAt) firstAnswerSeenAt = Date.now()
           if (parsed.text === last) {
             stable++
             if (stable >= stablePolls) {
               const doneAt = Date.now()
               job.state = "done"
-              job.reply = parsed.text
+              job.reply = parsed.text; job.speechText = parsed.streamText || job.speechText || job.partial || parsed.text
               job.reason = (profile && profile.id ? profile.id : "uia") + (mode === "image" ? "_image_uia" : "_uia")
               job.finishedAt = doneAt
               job.timing = {
@@ -215,7 +220,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
           } else {
             last = parsed.text
             stable = 1
-            job.partial = parsed.text
+            job.partial = streamText || parsed.text; job.speechText = job.partial; job.progressAt = Date.now(); deadline = Date.now() + limitMs
             if (!firstAcceptedCandidateAt) firstAcceptedCandidateAt = Date.now()
             log("[xiaoyi-voice-bridge] reply candidate requestId=" + job.requestId + " target=" + (profile && profile.id) + " chars=" + parsed.text.length + " entries=" + (parsed.entryCount ?? 0))
           }

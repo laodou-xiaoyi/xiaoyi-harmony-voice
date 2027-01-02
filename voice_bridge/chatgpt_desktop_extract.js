@@ -83,25 +83,29 @@ function extractDocReply(snapshot, questionText) {
     if (anchor && (anchor === q || anchor.includes(q) || (q.includes(anchor) && Math.abs(anchor.length - q.length) <= 32))) { chosen = i; break }
   }
   if (chosen < 0) return { ok: false, reason: raw ? "question_not_found" : "no_document_text" }
-  let end = lines.length
-  for (let i = chosen + 1; i < lines.length; i++) if (USER_MARKER.test(lines[i].trim())) { end = i; break }
-  let marker = -1
-  for (let i = chosen + 1; i < end; i++) if (ASSISTANT_MARKER.test(lines[i].trim())) marker = i
-  if (marker < 0) return { ok: false, reason: "no_new_answer_text" }
-  const out = []
-  for (let i = marker + 1; i < end; i++) {
-    const t = lines[i].trim()
-    if (!t || t === "\uFFFC") continue
-    if (USER_MARKER.test(t) || DOC_STOP_LINE.test(t)) break; const c = t.replace(/\s*注释\s*\d+\s*$/u, "").trim(); if (c) out.push(c)
+  const blocks = []; let current = null
+  for (let i = chosen + 1; i < lines.length; i++) {
+    const t = lines[i].trim(), next = String(lines[i + 1] || "").trim()
+    if (USER_MARKER.test(t)) { if (current && current.length) blocks.push(current); break }
+    if (ASSISTANT_MARKER.test(t)) { if (current && current.length) blocks.push(current); current = []; continue }
+    if (!current || !t || t === "\uFFFC" || TIME_LINE.test(t) || DOC_STATUS_LINE.test(t)) continue
+    if (DOC_STOP_LINE.test(t)) { if (current.length) blocks.push(current); current = null; continue }
+    if (/^\d+$/.test(t) && /^\d*\s*条命令$/.test(next)) continue
+    const c = t.replace(/\s*注释\s*\d+\s*$/u, "").trim(); if (c) current.push(c)
   }
-  const text = out.join("\n").trim()
-  return text ? { ok: true, text, entryCount: out.length, markers: 1, generating: false, source: "document" } : { ok: false, reason: "no_new_answer_text" }
+  if (current && current.length) blocks.push(current)
+  if (!blocks.length) return { ok: false, reason: "no_new_answer_text" }
+  const text = blocks[blocks.length - 1].join("\n").trim(), streamText = blocks.map(b => b.join("\n")).join("\n").trim()
+  return streamText ? { ok: true, text, streamText, entryCount: blocks.length, markers: blocks.length, generating: false, source: "document" } : { ok: false, reason: "no_new_answer_text" }
 }
 
 export function extractChatGptDesktopReply(snapshot, baseline, questionText, mode = "text") {
   if (!snapshot || snapshot.ok !== true) return { ok: false, reason: "no_snapshot" }
-  if (isChatGptDesktopGenerating(snapshot)) return { ok: false, reason: "generating", generating: true }
-  if (mode !== "image") return extractDocReply(snapshot, questionText)
+  const generating = isChatGptDesktopGenerating(snapshot)
+  if (mode !== "image") {
+    const r = extractDocReply(snapshot, questionText)
+    return r.ok ? { ...r, text: generating ? r.streamText : r.text, generating } : (generating ? { ok: false, reason: "generating", generating: true } : r)
+  } if (generating) return { ok: false, reason: "generating", generating: true }
   if (!Array.isArray(snapshot.elements)) return { ok: false, reason: "no_snapshot" }
   const els = snapshot.elements.filter(e => e && e.offscreen !== true && finiteRect(e))
   const composer = getComposerRect(snapshot)

@@ -42,14 +42,18 @@ const base = {
   assert.ok(!r.text.includes("右侧预览"))
 }
 
-// 2) 出现“停止”或正在执行状态时绝不判定完成
+// 2) 出现“停止”或正在执行状态时绝不判定完成，但生成中的累计文字可作为流式进度
 {
   const busy = { ...base, buttonRects: [...base.buttonRects, B("停止", 1272, 980, 29, 28)] , elements: [...base.elements, { type: "ControlType.Button", name: "停止", x: 1272, y: 980, w: 29, h: 28, rid: "stop", off: false, offscreen: false }] }
   assert.equal(isChatGptDesktopGenerating(busy), true)
   const busyCommand = { ...base, buttonRects: [...base.buttonRects, B("正在执行 2 条命令", 287, 862, 172, 24)], elements: [...base.elements, { type: "ControlType.Button", name: "正在执行 2 条命令", x: 287, y: 862, w: 172, h: 24, rid: "busy-cmd", off: false, offscreen: false }] }
   assert.equal(isChatGptDesktopGenerating(busyCommand), true, "正在执行 N 条命令也必须判忙")
   const r = extractChatGptDesktopReply(busy, null, "现在调试好了吗")
-  assert.equal(r.ok, false); assert.equal(r.generating, true)
+  assert.equal(r.ok, true); assert.equal(r.generating, true)
+  assert.equal(r.text, "我先查一下\n第一段回答\n工具后第二段")
+  const waitingOnly = { ...base, text: ["你说：", "现在调试好了吗", "ChatGPT 说：", "正在思考", "停止"].join("\n"), buttonRects: [B("停止", 1272, 980, 29, 28)] }
+  const empty = extractChatGptDesktopReply(waitingOnly, null, "现在调试好了吗")
+  assert.equal(empty.ok, false); assert.equal(empty.generating, true)
 }
 
 // 2b) 窗口位于副屏或横向平移时，回复仍能提取（不能依赖写死的屏幕横坐标）
@@ -115,6 +119,7 @@ const base = {
   assert.equal(r.ok, true)
   assert.equal(r.source, "document")
   assert.equal(r.text, "最终回答第一段\n• 第二段")
+  assert.equal(r.streamText, "我先查一下\n最终回答第一段\n• 第二段")
   assert.ok(!r.text.includes("我先查一下"))
   assert.ok(!r.text.includes("右侧预览"))
 }

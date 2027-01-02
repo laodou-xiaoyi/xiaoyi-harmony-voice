@@ -69,7 +69,7 @@ class VoiceActivity : Activity() {
         private const val DEFAULT_BRIDGE = "https://192.168.1.45:17891"
         private const val LEGACY_BRIDGE = "https://192.168.31.64:17891"
         private val BRIDGE_CANDIDATES = listOf(DEFAULT_BRIDGE, LEGACY_BRIDGE)
-        private const val REPLY_TIMEOUT_MS = 430000L
+        private const val REPLY_TIMEOUT_MS = 900000L
         private const val DEFAULT_PHOTO_PROMPT = "请看这张图片，简短回答。"
         private const val DEFAULT_FILE_PROMPT = "请看这个文件，简短回答。"
         private const val SAMPLE_RATE = 16000
@@ -108,6 +108,9 @@ class VoiceActivity : Activity() {
     @Volatile private var systemTtsInitDetail = "not_initialized"
     @Volatile private var ttsActiveUtterance = ""
     @Volatile private var ttsSpeakGen = 0
+    private val ttsSpeechQueue = ArrayDeque<String>()
+    @Volatile private var ttsStreamFinished = false
+    @Volatile private var ttsSpeechStopped = false
     private var vad: Vad? = null
     private var state = "boot"
     private var pendingUtterance = ""
@@ -230,7 +233,7 @@ class VoiceActivity : Activity() {
                                     if (utteranceId != ttsActiveUtterance || activityExiting) return@post
                                     setState("speaking")
                                     statusView.setTextColor(TEXT)
-                                    statusView.text = "正在朗读回复…"
+                                    statusView.text = if (ttsStreamFinished) "正在朗读回复…" else "正在朗读进度…"
                                     updateChatInputControls()
                                 }
                             }
@@ -240,10 +243,7 @@ class VoiceActivity : Activity() {
                                 ui.post {
                                     if (utteranceId != ttsActiveUtterance || activityExiting) return@post
                                     ttsActiveUtterance = ""
-                                    setState("ready")
-                                    statusView.setTextColor(TEXT)
-                                    statusView.text = "说完了。可以继续说，或编辑上面的文字再发。"
-                                    updateChatInputControls()
+                                    speakNextSpeech()
                                 }
                             }
                             @Deprecated("Deprecated in Java")
@@ -259,6 +259,7 @@ class VoiceActivity : Activity() {
                                 ui.post {
                                     if (utteranceId != ttsActiveUtterance || activityExiting) return@post
                                     ttsActiveUtterance = ""
+                                    ttsSpeechQueue.clear(); ttsSpeechStopped = true; ttsStreamFinished = true
                                     setState("ready")
                                     statusView.setTextColor(WARM)
                                     statusView.text = if (interrupted) "朗读被中断了。可以继续说，或编辑上面的文字再发。" else "朗读已停止。可以继续说，或编辑上面的文字再发。"
@@ -283,6 +284,7 @@ class VoiceActivity : Activity() {
         ui.post {
             if (utteranceId != ttsActiveUtterance || activityExiting) return@post
             ttsActiveUtterance = ""
+            ttsSpeechQueue.clear(); ttsSpeechStopped = true; ttsStreamFinished = true
             setState("ready")
             statusView.setTextColor(WARM)
             statusView.text = "系统朗读出错（错误码 " + errorCode + "）。回复文字还在，可以用电脑查看。"
@@ -298,6 +300,7 @@ class VoiceActivity : Activity() {
         activityExiting = true
         ttsSpeakGen += 1
         ttsActiveUtterance = ""
+        ttsSpeechQueue.clear(); ttsSpeechStopped = true; ttsStreamFinished = true
         try { systemTts?.stop() } catch (e: Throwable) {}
         try { systemTts?.shutdown() } catch (e: Throwable) {}
         systemTts = null
@@ -1054,6 +1057,7 @@ class VoiceActivity : Activity() {
             replyPollGen += 1
             ttsSpeakGen += 1
             ttsActiveUtterance = ""
+            ttsSpeechQueue.clear(); ttsSpeechStopped = true; ttsStreamFinished = true
             try { systemTts?.stop() } catch (e: Throwable) {}
             if (streamVoiceActive || streamVoiceStream != null) {
                 streamVoiceActive = false
@@ -1592,13 +1596,18 @@ class VoiceActivity : Activity() {
 
     private fun startReplyPoll(requestId: String, targetName: String) {
         replyPollGen += 1
+        resetSpeechStream()
         val gen = replyPollGen
         val speaker = targetName + "："
         val who = targetName
         Thread {
             val started = System.currentTimeMillis()
-            val deadline = started + REPLY_TIMEOUT_MS
+            var deadline = started + REPLY_TIMEOUT_MS
+            var lastProgressAt = started
             var lastWaitNotice = 0L
+            var spokenSegments = 0
+            var lastPartial = ""
+            var sawPartial = false
             try {
                 while (!activityExiting && gen == replyPollGen) {
                     if (System.currentTimeMillis() >= deadline) {
@@ -1607,9 +1616,10 @@ class VoiceActivity : Activity() {
                             if (gen == replyPollGen) {
                                 replyVisible = true
                                 replyView.text = speaker + "（没有收到回复）"
+                                ttsSpeechStopped = true; ttsStreamFinished = true; ttsSpeechQueue.clear()
                                 setState("ready")
                                 statusView.setTextColor(WARM)
-                                statusView.text = "没等到回复：等待回复超时（7分钟），请到电脑查看，不会自动重发。"
+                                statusView.text = "没等到回复：等待回复超时，请到电脑查看，不会自动重发。"
                                 applyModeVisibility()
                                 updateChatInputControls()
                             }
@@ -1623,6 +1633,17 @@ class VoiceActivity : Activity() {
                         if (raw != null) {
                             val obj = JSONObject(raw)
                             val st = obj.optString("state")
+                            val pg = obj.optLong("progressAt", 0L)
+                            if (pg > lastProgressAt) { lastProgressAt = pg; deadline = System.currentTimeMillis() + REPLY_TIMEOUT_MS }
+                            val arr = obj.optJSONArray("speechSegments")
+                            val fresh = ArrayList<String>()
+                            if (arr != null && arr.length() > spokenSegments) {
+                                for (i in spokenSegments until arr.length()) {
+                                    val seg = arr.optString(i, "").trim()
+                                    if (seg.isNotEmpty()) fresh.add(seg)
+                                }
+                                spokenSegments = arr.length(); deadline = System.currentTimeMillis() + REPLY_TIMEOUT_MS
+                            }
                             if (st == "done") {
                                 val reply = obj.optString("reply").trim()
                                 if (reply.isEmpty()) {
@@ -1631,6 +1652,7 @@ class VoiceActivity : Activity() {
                                         if (gen == replyPollGen && !activityExiting) {
                                             replyVisible = true
                                             replyView.text = speaker + "（没有收到文字回复）"
+                                            ttsSpeechStopped = true; ttsStreamFinished = true; ttsSpeechQueue.clear()
                                             setState("ready")
                                             statusView.setTextColor(WARM)
                                             statusView.text = "收到了回复，但没有拿到文字。可以到电脑查看。"
@@ -1641,26 +1663,44 @@ class VoiceActivity : Activity() {
                                     return@Thread
                                 }
                                 Log.i(TAG, "dictate reply done requestId=" + requestId + " target=" + targetName + " chars=" + reply.length + " ms=" + (System.currentTimeMillis() - started))
+                                if (arr == null && spokenSegments == 0) fresh.add(cleanReplyForDisplay(reply))
                                 ui.post {
                                     if (gen == replyPollGen && !activityExiting) {
                                         replyVisible = true
                                         replyView.text = speaker + cleanReplyForDisplay(reply)
-                                        statusView.setTextColor(TEXT)
-                                        statusView.text = "收到" + who + "回复 " + reply.length + " 字，正在朗读…"
                                         applyModeVisibility()
-                                        updateChatInputControls()
-                                        // System TTS callbacks (onStart/onDone/onError/onStop) own the speaking->ready transition.
-                                        speakReply(reply)
+                                        if (ttsSpeechStopped) {
+                                            setState("ready"); statusView.setTextColor(WARM)
+                                            statusView.text = "回复已完成（朗读已停止）。"
+                                            updateChatInputControls()
+                                        } else {
+                                            ttsStreamFinished = true
+                                            if (fresh.isNotEmpty()) enqueueSpeechSegments(fresh)
+                                            statusView.setTextColor(TEXT)
+                                            statusView.text = if (ttsActiveUtterance.isNotEmpty() || ttsSpeechQueue.isNotEmpty()) "收到" + who + "回复 " + reply.length + " 字，正在朗读…" else "说完了。可以继续说，或编辑上面的文字再发。"
+                                            updateChatInputControls()
+                                            finishSpeechIfDone()
+                                        }
                                     }
                                 }
                                 return@Thread
                             }
                             if (st == "partial" || st == "waiting") {
                                 val partial = if (st == "partial") obj.optString("text") else obj.optString("partial")
-                                if (partial.isNotBlank()) ui.post {
+                                if (partial.isNotBlank()) {
+                                    sawPartial = true
+                                    if (partial != lastPartial) { lastPartial = partial; deadline = System.currentTimeMillis() + REPLY_TIMEOUT_MS }
+                                }
+                                if (partial.isNotBlank() || fresh.isNotEmpty()) ui.post {
                                     if (gen == replyPollGen && !activityExiting) {
-                                        replyVisible = true
-                                        replyView.text = speaker + cleanReplyForDisplay(partial)
+                                        if (partial.isNotBlank()) {
+                                            replyVisible = true
+                                            replyView.text = speaker + cleanReplyForDisplay(partial)
+                                            statusView.setTextColor(TEXT)
+                                            statusView.text = "正在回复 · 已收到 " + partial.length + " 字，听到新句子会马上朗读…"
+                                            lastWaitNotice = System.currentTimeMillis()
+                                        }
+                                        if (fresh.isNotEmpty()) enqueueSpeechSegments(fresh)
                                         applyModeVisibility()
                                     }
                                 }
@@ -1671,6 +1711,8 @@ class VoiceActivity : Activity() {
                                     if (gen == replyPollGen) {
                                         replyVisible = true
                                         replyView.text = speaker + "（没有收到回复）"
+                                        ttsSpeechStopped = true; ttsStreamFinished = true; ttsSpeechQueue.clear()
+                                        if (ttsActiveUtterance.isNotEmpty()) { ttsActiveUtterance = ""; try { systemTts?.stop() } catch (e: Throwable) {} }
                                         setState("ready")
                                         statusView.setTextColor(WARM)
                                         statusView.text = "没等到回复：" + err
@@ -1683,13 +1725,13 @@ class VoiceActivity : Activity() {
                         }
                         val now = System.currentTimeMillis()
                         val elapsed = now - started
-                        if (elapsed >= 15000L && now - lastWaitNotice >= 5000L) {
+                        if (!sawPartial && elapsed >= 15000L && now - lastWaitNotice >= 5000L) {
                             lastWaitNotice = now
                             val sec = elapsed / 1000
                             ui.post {
                                 if (gen == replyPollGen && state == "thinking" && !activityExiting) {
                                     statusView.setTextColor(TEXT)
-                                    statusView.text = who + "还在想，已等 " + sec + " 秒，继续等…"
+                                    statusView.text = who + "正在处理，已等 " + sec + " 秒，有进展会马上朗读…"
                                 }
                             }
                         }
@@ -3041,35 +3083,40 @@ class VoiceActivity : Activity() {
         }
     }
 
-    private fun stopSpeaking() {
-        if (state != "speaking") return
-        ttsSpeakGen += 1
-        ttsActiveUtterance = ""
-        try { systemTts?.stop() } catch (e: Throwable) {}
-        setState("ready")
-        statusView.setTextColor(WARM)
-        statusView.text = "已停止朗读。可以继续说，或编辑上面的文字再发。"
+    private fun resetSpeechStream() {
+        ttsSpeechQueue.clear(); ttsStreamFinished = false; ttsSpeechStopped = false
+    }
+
+    private fun finishSpeechIfDone() {
+        if (!ttsStreamFinished || ttsSpeechStopped || ttsActiveUtterance.isNotEmpty() || ttsSpeechQueue.isNotEmpty()) return
+        setState("ready"); statusView.setTextColor(TEXT)
+        statusView.text = "说完了。可以继续说，或编辑上面的文字再发。"
         updateChatInputControls()
     }
 
-    private fun speakReply(reply: String) {
-        val clean = cleanForSpeech(reply).trim()
-        if (clean.isEmpty()) return
+    private fun enqueueSpeechSegments(segments: List<String>) {
+        if (ttsSpeechStopped) return
+        for (raw in segments) {
+            val clean = cleanForSpeech(raw).trim()
+            if (clean.isNotEmpty()) ttsSpeechQueue.addLast(clean)
+        }
+        speakNextSpeech()
+    }
+
+    private fun speakNextSpeech() {
+        if (ttsSpeechStopped || ttsActiveUtterance.isNotEmpty()) return
+        val clean = ttsSpeechQueue.removeFirstOrNull()
+        if (clean == null) { finishSpeechIfDone(); return }
         val engine = systemTts
         if (engine == null || !systemTtsReady) {
+            ttsSpeechQueue.clear(); ttsSpeechStopped = true; ttsActiveUtterance = ""
             Log.w(TAG, "systemTts not ready: " + systemTtsInitDetail)
-            ui.post {
-                if (!activityExiting) {
-                    setState("ready")
-                    statusView.setTextColor(WARM)
-                    statusView.text = "没读出来：系统朗读还没有准备好（" + systemTtsInitDetail + "）"
-                }
-            }
-            return
+            setState("ready"); statusView.setTextColor(WARM)
+            statusView.text = "没读出来：系统朗读还没有准备好（" + systemTtsInitDetail + "）"
+            updateChatInputControls(); return
         }
         ttsSpeakGen += 1
-        val gen = ttsSpeakGen
-        val utteranceId = "xiaoyi-tts-" + gen + "-" + System.currentTimeMillis()
+        val utteranceId = "xiaoyi-tts-" + ttsSpeakGen + "-" + System.currentTimeMillis()
         ttsActiveUtterance = utteranceId
         val params = Bundle()
         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
@@ -3078,26 +3125,28 @@ class VoiceActivity : Activity() {
             val result = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             Log.i(TAG, "systemTts speak requestId=" + utteranceId + " chars=" + clean.length + " result=" + result)
             if (result != TextToSpeech.SUCCESS) {
-                ttsActiveUtterance = ""
-                ui.post {
-                    if (!activityExiting) {
-                        setState("ready")
-                        statusView.setTextColor(WARM)
-                        statusView.text = "系统朗读启动失败（" + result + "）。回复文字还在，可以用电脑查看。"
-                    }
-                }
+                ttsActiveUtterance = ""; ttsSpeechStopped = true; ttsSpeechQueue.clear()
+                setState("ready"); statusView.setTextColor(WARM)
+                statusView.text = "系统朗读启动失败（" + result + "）。回复文字还在，可以用电脑查看。"
+                updateChatInputControls()
             }
         } catch (e: Throwable) {
-            ttsActiveUtterance = ""
+            ttsActiveUtterance = ""; ttsSpeechStopped = true; ttsSpeechQueue.clear()
             Log.e(TAG, "systemTts speak exception", e)
-            ui.post {
-                if (!activityExiting) {
-                    setState("ready")
-                    statusView.setTextColor(WARM)
-                    statusView.text = "系统朗读出错：" + (e.message ?: e.javaClass.simpleName)
-                }
-            }
+            setState("ready"); statusView.setTextColor(WARM)
+            statusView.text = "系统朗读出错：" + (e.message ?: e.javaClass.simpleName)
+            updateChatInputControls()
         }
+    }
+
+    private fun stopSpeaking() {
+        if (state != "speaking") return
+        ttsSpeakGen += 1; ttsActiveUtterance = ""
+        ttsSpeechStopped = true; ttsStreamFinished = true; ttsSpeechQueue.clear()
+        try { systemTts?.stop() } catch (e: Throwable) {}
+        setState("ready"); statusView.setTextColor(WARM)
+        statusView.text = "已停止朗读。可以继续说，或编辑上面的文字再发。"
+        updateChatInputControls()
     }
 
     private fun httpGet(url: String): String? {
@@ -3225,77 +3274,5 @@ class VoiceActivity : Activity() {
         s = s.replace(Regex("[ \\t]+\\n"), "\n")
         s = s.replace(Regex("\\n{3,}"), "\n\n")
         return s.trim()
-    }
-
-    private fun speak(text: String) {
-        val engine = tts ?: return
-        if (text.isBlank()) return
-        val sampleRate = engine.sampleRate()
-        val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        val attr = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .build()
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .setSampleRate(sampleRate)
-            .build()
-        val bufferBytes = maxOf(min, sampleRate * 4 * 2)
-        val track = AudioTrack(attr, format, bufferBytes, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE)
-        val t0 = System.currentTimeMillis()
-        var totalSamples = 0L
-        var firstAudioAt = 0L
-        var playbackStarted = false
-        val released = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun closeTrackOnce() {
-            if (released.compareAndSet(false, true)) {
-                try { if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() } catch (e: Throwable) {}
-                try { track.release() } catch (e: Throwable) {}
-                Log.i(TAG, "TTS playback finished")
-            }
-        }
-        try {
-            engine.generateWithCallback(text, 0, 1.4f) { samples ->
-                if (released.get()) return@generateWithCallback 0
-                if (samples.isNotEmpty()) {
-                    var off = 0
-                    while (off < samples.size) {
-                        val n = minOf(2048, samples.size - off)
-                        val written = track.write(samples, off, n, AudioTrack.WRITE_BLOCKING)
-                        if (written < 0) { Log.e(TAG, "AudioTrack write error " + written); return@generateWithCallback 0 }
-                        off += written
-                        // Lazy start *inside* the first write loop: play as soon as the first chunk was
-                        // written, before a large first callback fills the 128000B buffer and blocks.
-                        if (!playbackStarted && written > 0) {
-                            track.play()
-                            playbackStarted = true
-                            firstAudioAt = System.currentTimeMillis()
-                        }
-                    }
-                    totalSamples += samples.size
-                }
-                1
-            }
-            Log.i(TAG, "TTS streamed " + totalSamples + " samples at " + sampleRate + " Hz; buffer=" + bufferBytes + " bytes; playbackStarted=" + playbackStarted + "; first audio after " + (if (firstAudioAt == 0L) -1L else firstAudioAt - t0) + " ms; callback total " + (System.currentTimeMillis() - t0) + " ms")
-            if (totalSamples > 0L && playbackStarted) {
-                // Signal end-of-stream before waiting. For MODE_STREAM, stop() lets queued data drain.
-                // Without it, a SHORT utterance (below the ~32000 float buffer) is removed by AudioFlinger
-                // with BUFFER TIMEOUT before playbackHeadPosition can reach totalSamples.
-                try { track.stop() } catch (e: Throwable) { Log.w(TAG, "AudioTrack stop after stream failed: " + e.message) }
-                val drainWaitUntil = System.currentTimeMillis() + 60000L
-                // After stop(), getPlayState() may already report STOPPED while the queued data drains.
-                // Do NOT use playState as the drain criterion; wait for the actual playback head.
-                while (track.playbackHeadPosition.toLong() < totalSamples && System.currentTimeMillis() < drainWaitUntil) {
-                    Thread.sleep(20)
-                }
-                val finalHead = track.playbackHeadPosition.toLong()
-                Log.i(TAG, "TTS playback head " + finalHead + "/" + totalSamples + "; state=" + track.playState + "; afterEosStop=" + (finalHead >= totalSamples))
-            } else {
-                Log.w(TAG, "TTS playback skipped: no audio samples were produced")
-            }
-        } finally {
-            closeTrackOnce()
-        }
     }
 }

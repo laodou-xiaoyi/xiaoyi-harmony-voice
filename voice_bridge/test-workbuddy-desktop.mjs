@@ -26,6 +26,13 @@ const progressLine = JSON.stringify({
   content: [{ type: "output_text", text: "我先确认一下。" }],
   providerData: { conversationRequestId: crid },
 })
+const streamingLine = JSON.stringify({
+  type: "message",
+  role: "assistant",
+  status: "streaming",
+  content: [{ type: "output_text", text: "正在处理第一步。" }],
+  providerData: { conversationRequestId: crid },
+})
 const finalLine = JSON.stringify({
   type: "message",
   role: "assistant",
@@ -45,6 +52,9 @@ assert.equal(extractWorkbuddyAssistantText(JSON.parse(finalLine).content), "桌�
 
 const state = createWorkbuddyTurnState()
 processWorkbuddyLine(state, userLine, "只回复：桌面通道正常")
+processWorkbuddyLine(state, streamingLine, "只回复：桌面通道正常")
+assert.equal(state.lastAssistant, "正在处理第一步。")
+assert.equal(state.done, false)
 processWorkbuddyLine(state, progressLine, "只回复：桌面通道正常")
 assert.equal(state.matched, true)
 assert.equal(state.done, false)
@@ -141,6 +151,20 @@ try {
   assert.equal(result.ok, true)
   assert.equal(result.text, "桌面通道正常")
   assert.equal(result.reason, "end_turn")
+
+  // 流式消息分多次写入时，job.partial 保持累计进度，不能在新消息到来时覆盖前面已经读出的句子。
+  const streamFile = path.join(project, "stream-session.jsonl")
+  const streamBase = snapshotWorkbuddySessions(root)
+  const streamJob = { state: "pending", partial: "" }
+  const streamWatcher = watchWorkbuddyReply({ root, baseline: streamBase, text: "只回复：桌面通道正常", job: streamJob, timeoutMs: 2500, pollMs: 20 })
+  setTimeout(() => fs.writeFileSync(streamFile, [userLine, streamingLine].join("\n") + "\n", "utf8"), 20)
+  setTimeout(() => fs.appendFileSync(streamFile, progressLine + "\n", "utf8"), 90)
+  setTimeout(() => fs.appendFileSync(streamFile, finalLine + "\n", "utf8"), 160)
+  setTimeout(() => fs.appendFileSync(streamFile, terminalLine + "\n", "utf8"), 240)
+  const streamResult = await streamWatcher
+  assert.equal(streamResult.ok, true)
+  assert.equal(streamResult.text, "桌面通道正常")
+  assert.ok(streamJob.partial.includes("我先确认一下。") && streamJob.partial.includes("桌面通道正常"), "流式进度必须累计并包含最终句")
 
   // Existing session appended after baseline must also work.
   const existing = path.join(project, "existing.jsonl")

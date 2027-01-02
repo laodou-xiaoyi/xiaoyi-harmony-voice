@@ -10,12 +10,12 @@ import { preferences } from '@kit.ArkData';
 import { DEFAULT_BRIDGE, BRIDGE_PORT, isPinnedBridgeUrl, isPrivateLanIp, DEFAULT_BRIDGE_PUBLIC_KEY_PIN, DEFAULT_BRIDGE_CA_PEM } from '../common/BridgeSecurity';
 import { COMPANION_KNOWN_IPS, bridgeIpOf, companionDiscover, companionRequestId, verifyCompanionHealth, companionOrder } from '../common/BridgeDiscovery';
 const PREFS_NAME: string = 'xiaoyi_config';
-const REPLY_TIMEOUT_MS: number = 430000;
+const REPLY_TIMEOUT_MS: number = 900000;
 const PCM_RING_BYTES: number = 4 * 1024 * 1024;
 const ASR_MAX_AUDIO_MS: number = 60000;
 const ASR_ROTATE_AT_MS: number = 50000;
 const PHOTO_DEFAULT_PROMPT: string = '请看这张图片，简短回答。'; const FILE_DEFAULT_PROMPT: string = '请看这个文件，简短回答。';
-interface ReplyData { state?: string; text?: string; reply?: string; partial?: string; error?: string; targetName?: string; }
+interface ReplyData { state?: string; text?: string; reply?: string; partial?: string; error?: string; targetName?: string; speechSegments?: string[]; progressAt?: number; }
 interface SubmitResp { ok?: boolean; submitted?: boolean; submitReason?: string; target?: string; targetName?: string; chars?: number; error?: string; code?: string; }
 interface LiveStartResp { ok?: boolean; live?: boolean; sessionId?: string; target?: string; targetName?: string; error?: string; code?: string; }
 interface LiveUpdateResp { ok?: boolean; state?: string; sessionId?: string; chars?: number; error?: string; code?: string; }
@@ -68,6 +68,7 @@ struct Index {
   private aiSuspended: boolean = false;
   private chatScroller: Scroller = new Scroller();
   private activeTtsRequestId: string = '';
+  private ttsQueue: string[] = []; private ttsSpokenSegments: number = 0; private ttsStreamFinished: boolean = false; private ttsSpeechStopped: boolean = false;
   private sentTranscriptBaseline: string = '';
   private pendingPhoto: ArrayBuffer | null = null; private pendingPhotoFacing: string = 'back'; private pendingFileBuf: ArrayBuffer | null = null; private pendingFileName: string = '';
   private liveSessionId: string = '';
@@ -110,7 +111,7 @@ struct Index {
       try { this.asrEngine.cancel(cancelled); } catch (e) {} }
     if (this.ttsEngine) {
       try { this.ttsEngine.stop(); } catch (e) {} }
-    this.activeTtsRequestId = '';
+    this.activeTtsRequestId = ''; this.ttsQueue = []; this.ttsSpeechStopped = true; this.ttsStreamFinished = true;
     this.phase = 'ready';
     this.status = '正在切换到 USB 音响模式…';
     try {
@@ -134,7 +135,7 @@ struct Index {
       try { this.ttsEngine.stop(); } catch (e) {}
       try { this.ttsEngine.shutdown(); } catch (e) {} }
     if (this.asrEngine) { try { this.asrEngine.shutdown(); } catch (e) {} }
-    this.ttsEngine = undefined;
+    this.ttsEngine = undefined; this.ttsQueue = []; this.ttsSpeechStopped = true; this.ttsStreamFinished = true;
     this.asrEngine = undefined; }
   private isAllowedBridgeUrl(url: string): boolean { return url.indexOf('https://') === 0 || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url); }
   private pref(): preferences.Preferences {
@@ -299,23 +300,22 @@ struct Index {
     let listener: textToSpeech.SpeakListener = {
       onStart: (requestId: string, response: textToSpeech.StartResponse) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
-        this.phase = 'speaking'; this.status = '小逸正在说话…';
+        this.phase = 'speaking'; this.status = this.ttsStreamFinished ? '小逸正在说话…' : '小逸正在朗读进度…';
       },
       onComplete: (requestId: string, response: textToSpeech.CompleteResponse) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
-        if (response.type === 0) { if (this.phase === 'speaking') this.status = '小逸正在朗读…'; return; }
-        this.activeTtsRequestId = '';
-        if (this.phase === 'speaking') { this.phase = 'ready'; this.status = '说完了 · 可以继续说话'; }
+        if (response.type === 0) { if (this.phase === 'speaking') this.status = this.ttsStreamFinished ? '小逸正在朗读…' : '小逸正在朗读进度…'; return; }
+        this.activeTtsRequestId = ''; this.speakNextSpeech();
       },
       onStop: (requestId: string, response: textToSpeech.StopResponse) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
-        this.activeTtsRequestId = '';
+        this.activeTtsRequestId = ''; this.ttsQueue = []; this.ttsSpeechStopped = true; this.ttsStreamFinished = true;
         if (this.phase === 'speaking') { this.phase = 'ready'; this.status = '已停止朗读 · 可以继续说话'; }
       },
       onData: (requestId: string, audio: ArrayBuffer, response: textToSpeech.SynthesisResponse) => {},
       onError: (requestId: string, errorCode: number, errorMessage: string) => {
         if ((this.pageDisposed || this.aiSuspended) || requestId !== this.activeTtsRequestId) return;
-        this.activeTtsRequestId = '';
+        this.activeTtsRequestId = ''; this.ttsQueue = []; this.ttsSpeechStopped = true; this.ttsStreamFinished = true;
         if (this.phase === 'speaking') { this.phase = 'ready'; }
         this.status = '朗读出错，点一下继续（' + errorCode + '）'; }
     };
@@ -1024,11 +1024,17 @@ struct Index {
     let enc = encodeURIComponent(requestId);
     let gh: Record<string, string> = { 'X-Xiaoyi-Token': this.token };
     let deadline = startedAt + REPLY_TIMEOUT_MS;
+    let lastProgressAt = startedAt;
     let lastWaitNotice = 0;
+    let lastPartial = '';
+    let sawPartial = false;
+    this.resetSpeechStream();
     while (!(this.pageDisposed || this.aiSuspended)) {
       if (Date.now() >= deadline) {
+        if (this.phase === 'speaking') this.stopSpeaking();
+        this.ttsSpeechStopped = true; this.ttsStreamFinished = true; this.ttsQueue = [];
         this.phase = 'ready';
-        this.status = '没等到回复（超时7分钟）。到电脑上看一眼，不会自动重发。';
+        this.status = '没等到回复（等待超时）。到电脑上看一眼，不会自动重发。';
         return; }
       try {
         let pollOpts = this.withTls(this.bridge, {
@@ -1042,25 +1048,34 @@ struct Index {
         if (this.pageDisposed || this.aiSuspended) return;
         let data = JSON.parse(rr.result as string) as ReplyData;
         if (data.targetName) { this.replySpeaker = data.targetName; }
+        let pg: number = data.progressAt || 0;
+        if (pg > lastProgressAt) { lastProgressAt = pg; deadline = Date.now() + REPLY_TIMEOUT_MS; }
         if (data.state === 'done') {
           this.reply = data.reply || '';
-          this.status = this.replySpeaker + '说…';
-          this.phase = 'speaking';
-          if (this.reply) this.speakReply(this.reply);
-          else { this.phase = 'ready'; this.status = '收到了回复，但没有文字，到电脑上看。'; }
+          if (!this.reply) { this.ttsSpeechStopped = true; this.ttsStreamFinished = true; this.ttsQueue = []; this.phase = 'ready'; this.status = '收到了回复，但没有文字，到电脑上看。'; return; }
+          if (this.ttsSpeechStopped) { this.phase = 'ready'; this.status = '回复已完成（朗读已停止）。'; return; }
+          this.ttsStreamFinished = true;
+          if (data.speechSegments && data.speechSegments.length > 0) this.enqueueSpeechSegments(data.speechSegments);
+          else if (this.ttsSpokenSegments === 0) { this.ttsQueue.push(this.cleanForSpeech(this.cleanReplyForDisplay(this.reply))); this.speakNextSpeech(); }
+          this.phase = 'speaking'; this.status = this.replySpeaker + '说…';
+          this.finishSpeechIfDone();
           return; }
         if (data.state === 'error' || data.state === 'timeout') {
+          if (this.phase === 'speaking') this.stopSpeaking();
+          this.ttsSpeechStopped = true; this.ttsStreamFinished = true; this.ttsQueue = [];
           this.phase = 'ready';
           this.status = '没等到回复：' + (data.error || '读取回复失败');
           return; }
         let partialText = data.partial || (data.state === 'partial' ? data.text : '');
         if (partialText) {
-          this.reply = partialText;
-        } else if (Date.now() - startedAt >= 15000) {
+          sawPartial = true;
+          if (partialText !== lastPartial) { lastPartial = partialText; deadline = Date.now() + REPLY_TIMEOUT_MS; this.reply = partialText; this.status = this.replySpeaker + '正在回复 · 已收到 ' + partialText.length + ' 字…'; lastWaitNotice = Date.now(); } }
+        if (data.speechSegments && data.speechSegments.length > 0) this.enqueueSpeechSegments(data.speechSegments);
+        if (!sawPartial && Date.now() - startedAt >= 15000) {
           let now = Date.now();
           if (now - lastWaitNotice >= 5000) {
             lastWaitNotice = now;
-            this.status = this.replySpeaker + '还在想，已等 ' + Math.floor((now - startedAt) / 1000) + ' 秒，继续等…'; } }
+            this.status = this.replySpeaker + '正在处理，已等 ' + Math.floor((now - startedAt) / 1000) + ' 秒，有进展会马上朗读…'; } }
       } catch (e) {
         if (!(this.pageDisposed || this.aiSuspended)) {
           this.status = '连接暂时不稳，继续等…';
@@ -1238,25 +1253,27 @@ struct Index {
     t = t.replace(new RegExp('(\\d+(?:\\.\\d+)?)%', 'g'), (m: string, p1: string) => '百分之' + this.numberToChinese(p1));
     t = t.replace(new RegExp('\\d+(?:\\.\\d+)?', 'g'), (m: string) => this.numberToChinese(m));
     return t; }
-  private speakReply(text: string): void {
-    if (!this.ttsEngine || !text) {
-      this.activeTtsRequestId = '';
-      this.phase = 'ready';
-      return; }
-    let spoken = this.cleanForSpeech(text);
-    if (!spoken) spoken = this.normalizeNumbersForTts(text);
+  private resetSpeechStream(): void { this.ttsQueue = []; this.ttsSpokenSegments = 0; this.ttsStreamFinished = false; this.ttsSpeechStopped = false; }
+  private finishSpeechIfDone(): void {
+    if (!this.ttsStreamFinished || this.ttsSpeechStopped || this.activeTtsRequestId || this.ttsQueue.length > 0) return;
+    if (this.phase === 'speaking') this.phase = 'ready'; this.status = '说完了 · 可以继续说话'; }
+  private enqueueSpeechSegments(segs: string[]): void {
+    if (this.ttsSpeechStopped) return;
+    while (this.ttsSpokenSegments < segs.length) { let c = this.cleanForSpeech(segs[this.ttsSpokenSegments]); if (c) this.ttsQueue.push(c); this.ttsSpokenSegments++; }
+    this.speakNextSpeech(); }
+  private speakNextSpeech(): void {
+    if (this.ttsSpeechStopped || this.activeTtsRequestId) return;
+    if (!this.ttsEngine) { this.ttsSpeechStopped = true; this.ttsQueue = []; this.phase = 'ready'; this.status = '朗读初始化失败（不影响说话）'; return; }
+    if (this.ttsQueue.length === 0) { if (!this.ttsStreamFinished && this.phase === 'speaking') this.status = '小逸正在处理，下一句马上来…'; this.finishSpeechIfDone(); return; }
+    let spoken = this.cleanForSpeech(this.ttsQueue.shift() as string); if (!spoken) { this.speakNextSpeech(); return; }
     let extra: Record<string, Object> = { 'speed': 1.0, 'volume': 2, 'pitch': 1, 'languageContext': 'zh-CN', 'audioType': 'pcm' };
     let params: textToSpeech.SpeakParams = { requestId: 'tts-' + Date.now() + '-' + (this.seq++), extraParams: extra };
     this.activeTtsRequestId = params.requestId;
-    try {
-      this.ttsEngine.speak(spoken, params);
-    } catch (e) {
-      this.activeTtsRequestId = '';
-      this.phase = 'ready';
-      this.status = '朗读启动失败，回复文字仍在手机上。'; } }
+    try { this.ttsEngine.speak(spoken, params); } catch (e) { this.activeTtsRequestId = ''; this.ttsSpeechStopped = true; this.ttsQueue = []; this.phase = 'ready'; this.status = '朗读启动失败，回复文字仍在手机上。'; } }
   private stopSpeaking(): void {
     if (this.phase !== 'speaking') return;
-    this.activeTtsRequestId = ''; if (this.ttsEngine) { try { this.ttsEngine.stop(); } catch (e) {} }
+    this.activeTtsRequestId = ''; this.ttsSpeechStopped = true; this.ttsStreamFinished = true; this.ttsQueue = [];
+    if (this.ttsEngine) { try { this.ttsEngine.stop(); } catch (e) {} }
     this.phase = 'ready'; this.status = '已停止朗读 · 可以继续说话'; }
   @Builder
   SettingsPanel() {
