@@ -7,7 +7,7 @@ import {
   doubaoFocusedSnapshotOk,
   watchUiaReply,
 } from "./reply_engine.js"
-import { speechSegments } from "./stream/speech_segments.mjs"
+import { speechSegments, mergeSpeechSegments } from "./stream/speech_segments.mjs"
 
 assert.equal(normalizeComparable("  a\r\nb  "), "a\nb")
 
@@ -106,7 +106,7 @@ assert.equal(doubaoFocusedSnapshotOk({ focused: { enabled: true } }), false)
   await watchUiaReply({ job, profile, uia: { snapshot: async () => snaps[Math.min(index++, snaps.length - 1)] }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "测试流式", timeoutMs: 35, sleep: async () => { await new Promise(r => setTimeout(r, 8)) } })
   assert.equal(job.state, "done")
   assert.equal(job.reply, "第二句完成。")
-  assert.equal(job.speechText, "第一句进度。\n第二句完成。")
+  assert.deepEqual(job.speechSegments, ["第一句进度。", "第二句完成。"])
   assert.ok(job.progressAt >= job.watchStartedAt)
 }
 
@@ -125,8 +125,16 @@ assert.equal(doubaoFocusedSnapshotOk({ focused: { enabled: true } }), false)
   await watchUiaReply({ job, profile, uia: { snapshot: async () => snaps[Math.min(index++, snaps.length - 1)] }, baseline: { ok: true, hwnd: 1, elements: [] }, questionText: "测试三轮", timeoutMs: 1000, sleep: async () => {} })
   assert.equal(job.state, "done")
   assert.equal(job.reply, "第三句。")
-  assert.equal(job.speechText, "第一句。\n第二句。\n第三句。")
-  assert.equal(speechSegments(job.speechText, true).length, 3)
+  assert.deepEqual(job.speechSegments, ["第一句。", "第二句。", "第三句。"])
+}
+
+// 流式刷新时换行和短时回退不能让同一句重复入队。
+{
+  assert.equal(speechSegments("第一句，老豆，\n我已经收到你的测试语音了。", false).length, 1)
+  assert.deepEqual(mergeSpeechSegments([], "第一句。第二", false), ["第一句。"])
+  assert.deepEqual(mergeSpeechSegments(["第一句。"], "第一句。\n第二句", false), ["第一句。"])
+  assert.deepEqual(mergeSpeechSegments(["第一句。"], "第一句。第二句。", false), ["第一句。", "第二句。"])
+  assert.deepEqual(mergeSpeechSegments(["第一句。", "第二句。"], "第三句。", true), ["第一句。", "第二句。", "第三句。"])
 }
 
 console.log("REPLY_ENGINE_TESTS_PASS")

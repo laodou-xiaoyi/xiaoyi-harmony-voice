@@ -5,7 +5,7 @@
 import { extractDoubaoReply, extractDoubaoImageReply, isDoubaoGenerating, isPlausibleReplyText } from "./doubao_reply_extract.js"
 import { extractQoderReply } from "./qoder_reply_extract.js"
 import { extractChatGptDesktopReply } from "./chatgpt_desktop_extract.js"
-import { mergeSpeechText } from "./stream/speech_segments.mjs"
+import { mergeSpeechSegments } from "./stream/speech_segments.mjs"
 
 export function normalizeComparable(s) {
   return String(s || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
@@ -196,7 +196,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
         const streamText = parsed.streamText || parsed.text || ""
         if (parsed.generating) {
           deadline = Date.now() + limitMs; job.progressAt = Date.now()
-          if (parsed.ok && streamText) { if (!firstAnswerSeenAt) firstAnswerSeenAt = Date.now(); job.partial = streamText; job.speechText = mergeSpeechText(job.speechText || "", streamText) }
+          if (parsed.ok && streamText) { if (!firstAnswerSeenAt) firstAnswerSeenAt = Date.now(); job.partial = streamText; job.speechSegments = mergeSpeechSegments(job.speechSegments || [], streamText, false) }
           last = ""; stable = 0
         } else if (parsed.ok && parsed.text) {
           if (!firstAnswerSeenAt) firstAnswerSeenAt = Date.now()
@@ -205,7 +205,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
             if (stable >= stablePolls) {
               const doneAt = Date.now()
               job.state = "done"
-              job.reply = parsed.text; job.speechText = mergeSpeechText(job.speechText || "", parsed.streamText || parsed.text)
+              job.reply = parsed.text; job.speechSegments = mergeSpeechSegments(mergeSpeechSegments(job.speechSegments || [], parsed.streamText || parsed.text, false), parsed.text, true)
               job.reason = (profile && profile.id ? profile.id : "uia") + (mode === "image" ? "_image_uia" : "_uia")
               job.finishedAt = doneAt
               job.timing = {
@@ -221,7 +221,7 @@ export async function watchUiaReply({ job, profile, uia, baseline, questionText,
           } else {
             last = parsed.text
             stable = 1
-            job.partial = streamText || parsed.text; job.speechText = mergeSpeechText(job.speechText || "", streamText || parsed.text); job.progressAt = Date.now(); deadline = Date.now() + limitMs
+            job.partial = streamText || parsed.text; job.speechSegments = mergeSpeechSegments(job.speechSegments || [], streamText || parsed.text, false); job.progressAt = Date.now(); deadline = Date.now() + limitMs
             if (!firstAcceptedCandidateAt) firstAcceptedCandidateAt = Date.now()
             log("[xiaoyi-voice-bridge] reply candidate requestId=" + job.requestId + " target=" + (profile && profile.id) + " chars=" + parsed.text.length + " entries=" + (parsed.entryCount ?? 0))
           }

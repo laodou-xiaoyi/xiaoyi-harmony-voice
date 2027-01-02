@@ -1,29 +1,28 @@
-const STRONG = new Set(["。", "！", "？", "!", "?", "\n"])
+const STRONG = new Set(["。", "！", "？", "!", "?"])
 const SOFT = new Set(["，", ",", "；", ";", "：", ":"])
 const CLOSERS = new Set(["\"", "'", "”", "’", "」", "』", "）", ")", "]", "】"])
 
 function clean(s) {
-  return String(s || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim()
+  return String(s || "").replace(/\s+/g, " ").trim()
 }
 
-function softTail(text, final) {
-  const s = String(text || "")
-  if (!s) return { head: "", tail: "" }
-  const lower = final ? 48 : 24, upper = final ? 180 : 64
-  if (s.length <= lower) return final ? { head: s, tail: "" } : { head: "", tail: s }
-  if (s.length <= upper) {
-    for (let i = s.length - 1; i >= 12; i--) if (SOFT.has(s[i])) return { head: s.slice(0, i + 1), tail: s.slice(i + 1) }
-    return final ? { head: s, tail: "" } : { head: "", tail: s }
+function splitFinalTail(text) {
+  let tail = clean(text)
+  if (!tail) return []
+  const out = []
+  while (tail) {
+    if (tail.length <= 180) { out.push(tail); break }
+    let cut = 180
+    for (let i = 180; i >= 90; i--) if (SOFT.has(tail[i]) || tail[i] === " ") { cut = i + 1; break }
+    const head = clean(tail.slice(0, cut)); if (head) out.push(head)
+    const next = clean(tail.slice(cut)); if (!next || next === tail) break
+    tail = next
   }
-  let cut = upper
-  for (let i = upper; i >= Math.floor(upper / 2); i--) {
-    if (SOFT.has(s[i]) || s[i] === " " || s[i] === "\t" || s[i] === "\n") { cut = i + 1; break }
-  }
-  return { head: s.slice(0, cut), tail: s.slice(cut) }
+  return out
 }
 
 export function speechSegments(input, final = false) {
-  const s = String(input || "").replace(/\r\n?/g, "\n").trim()
+  const s = clean(input)
   if (!s) return []
   const out = []
   let start = 0
@@ -38,25 +37,21 @@ export function speechSegments(input, final = false) {
   }
   let tail = clean(s.slice(start))
   if (!tail) return out
-  if (!final) {
-    const part = softTail(tail, false)
-    if (part.head) out.push(clean(part.head))
-    return out.filter(Boolean)
-  }
-  while (tail) {
-    const part = softTail(tail, true)
-    const head = clean(part.head)
-    if (head) out.push(head)
-    if (!part.tail || part.tail === tail) break
-    tail = clean(part.tail)
-  }
+  if (final) out.push(...splitFinalTail(tail))
   return out.filter(Boolean)
 }
 
-export function mergeSpeechText(prev, next) {
-  const a = clean(prev), b = clean(next)
-  if (!a) return b
-  if (!b || a.endsWith(b)) return a
-  if (b.startsWith(a)) return b
-  return a + "\n" + b
+function speechKey(s) {
+  return clean(s).normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "")
+}
+
+export function mergeSpeechSegments(existing, input, final = false) {
+  const out = Array.isArray(existing) ? existing.filter(Boolean).slice() : []
+  const seen = new Set(out.map(speechKey).filter(Boolean))
+  for (const seg of speechSegments(input, final)) {
+    const key = speechKey(seg)
+    if (!key || seen.has(key)) continue
+    seen.add(key); out.push(seg)
+  }
+  return out
 }

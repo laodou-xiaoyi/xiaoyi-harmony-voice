@@ -658,12 +658,12 @@ export function apply(ctx, config) {
     const base = { ok: true, requestId: job.requestId, target: job.target ?? null }
     if (job.targetName) base.targetName = job.targetName; if (job.progressAt) base.progressAt = job.progressAt
     if (job.state === "done") {
-      return { ...base, state: "done", reply: cleanReplyForDisplay(job.reply), speechSegments: speechSegments(cleanReplyForDisplay(job.speechText || job.partial || job.reply), true), reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
+      return { ...base, state: "done", reply: cleanReplyForDisplay(job.reply), speechSegments: job.speechSegments || speechSegments(cleanReplyForDisplay(job.speechText || job.partial || job.reply), true), reason: job.reason ?? null, ...(job.timing ? { timing: job.timing } : {}) }
     }
     if (job.state === "error") {
       return { ...base, ok: false, state: job.timeout ? "timeout" : "error", error: job.error || "读取回复失败" }
     }
-    if (job.partial) base.partial = cleanReplyForDisplay(job.partial); if (job.speechText || job.partial) base.speechSegments = speechSegments(cleanReplyForDisplay(job.speechText || job.partial), false)
+    if (job.partial) base.partial = cleanReplyForDisplay(job.partial); if (job.speechSegments) base.speechSegments = job.speechSegments; else if (job.speechText || job.partial) base.speechSegments = speechSegments(cleanReplyForDisplay(job.speechText || job.partial), false)
     return { ...base, state: "waiting" }
   }
 
