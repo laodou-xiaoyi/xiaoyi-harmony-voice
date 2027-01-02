@@ -72,7 +72,7 @@ if (-not $SkipModels -and $ModelsDir -and (Test-Path -LiteralPath $ModelsDir)) {
   & $adb -s $serial shell mkdir -p "$remoteFiles/models" | Out-Null
   $children = Get-ChildItem -LiteralPath $ModelsDir
   foreach ($child in $children) {
-    & $adb -s $serial push $child.FullName "$remoteFiles/models/"
+    & $adb -s $serial push $child.FullName "$remoteFiles/models/$($child.Name)"
     if ($LASTEXITCODE -ne 0) { throw "Failed to push model item: $($child.Name)" }
   }
   Write-Output "Models pushed."
