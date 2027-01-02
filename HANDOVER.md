@@ -480,7 +480,7 @@ verify.ps1 会同时检查：
 | android\app\src\main\java\com\k2fsa\sherpa\onnx\UsbAudioBridgeActivity.kt | 安卓 USB 音响页 |
 | architecture\tools.manifest.json | 架构预算与白名单 |
 | docs\架构宪法.md | 不可绕过的最高约束 |
-| docs\IP自动发现与门4验收_2027-01-02.md | 本轮自动发现与鸿蒙真机验收记录 |
+| docs\IP自动发现与门4验收_2027-01-02.md | 本轮自动发现与鸿蒙、安卓真机验收记录 |
 
 ## 10. 回滚与备份
 

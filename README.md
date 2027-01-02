@@ -11,7 +11,8 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 电脑端 ADB/HDC 守护修复：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1)；本地局域网自动发现版应用包为鸿蒙 v2.2.16、安卓 v2.2.11（尚未发布）。
+- 局域网 IP 自动发现正式发布：[v2.2.16](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.2.16)；包含鸿蒙 v2.2.16、安卓 v2.2.11（调试签名）与独立语音桥 0.6.0。
+- 历史版本：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1) 电脑端 ADB/HDC 守护修复。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
 - 短片使用 WorkBuddy 免费模型 `deepseek-v4.1-flash` 生成 10 个镜头和平台文案，配音为中文合成语音，画面使用鸿蒙/安卓真机界面，核心记忆点为 **“给你的AI装上眼睛、耳朵和嘴巴”**，同时讲清 USB 音响的最终用途。给 AI 发送图片、文件走 WiFi/局域网网络；USB 只用于 USB 音响/音频链路（一根 USB 线、不走 WiFi）。
@@ -93,7 +94,7 @@
 3. 打开桌面上名为“AI语音助手”的应用；Wi‑Fi 地址自动在 `https://192.168.1.45:17891` 和 `https://192.168.31.64:17891` 中选择，首次安装需在“桥设置”确认口令与电脑一致。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：`dist/xiaoyi-harmony-2.2.16.hap`
+安装包：[xiaoyi-harmony-2.2.16.hap](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.16/xiaoyi-harmony-2.2.16.hap)（本地路径 `dist/xiaoyi-harmony-2.2.16.hap`）
 
 ### 安卓版
 
@@ -108,7 +109,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
    `/sdcard/Android/data/cn.xiaoyi.voice/files/models/`
 4. 顶部两个按钮分别为“AI 语音助手 / USB 音响”。
 
-安装包：`dist/xiaoyi-android-2.2.11-debug.apk`
+安装包：[xiaoyi-android-2.2.11-debug.apk](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.16/xiaoyi-android-2.2.11-debug.apk)（本地路径 `dist/xiaoyi-android-2.2.11-debug.apk`）
 
 完整步骤见 [安装与打包说明](docs/安装与打包说明.md) 和 [功能使用说明书](docs/手机当音响_功能使用说明书.md)。
 
