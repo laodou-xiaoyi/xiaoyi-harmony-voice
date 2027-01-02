@@ -20,7 +20,7 @@ export interface CompVerify { ok: boolean; reason: string; }
 export interface HttpClient { get(url: string, opts: http.HttpRequestOptions): Promise<http.HttpResponse>; }
 export function bridgeIpOf(url: string): string {
   if (!isPinnedBridgeUrl(url)) return '';
-  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}):17891(?:\/|$)/.exec(url);
+  const m = /^https:\/\/([^/?#@:\s]+):17891($|[/?#])/i.exec(url);
   return m ? m[1] : ''; }
 export function isXiaoyiHealth(p: CompHealth | null): boolean {
   if (!p) return false;

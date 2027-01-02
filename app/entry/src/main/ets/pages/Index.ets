@@ -152,17 +152,20 @@ struct Index {
           p.putSync('bridgeUrl', u); }
         p.putSync('wifiBridgeMigrated', true);
         p.flush().then(() => {}).catch((e: BusinessError) => {}); }
-      // 手动地址优先：独立 bridgeManualUrl 字段；旧版无该字段时把已有 bridgeUrl 视为手动地址（迁移，不被自动覆盖）；均无才用 lastVerifiedIp（最后验证成功的自动地址）。
-      let mu = (p.getSync('bridgeManualUrl', '__none__') as string);
-      if (mu === '__none__') { mu = u || ''; p.putSync('bridgeManualUrl', mu); p.flush().then(() => {}).catch((e: BusinessError) => {}); }
+      // 手动优先：独立 bridgeManualUrl；仅旧版确实保存过 bridgeUrl（hasSync）才把旧地址迁移为手动；全新安装保持默认 .45 但不手动，允许自动发现。
+      let mu = '';
+      if (p.hasSync('bridgeManualUrl')) { mu = (p.getSync('bridgeManualUrl', '') as string); }
+      else if (p.hasSync('bridgeUrl')) {
+        const legacy = (p.getSync('bridgeUrl', DEFAULT_BRIDGE) as string) || '';
+        mu = this.isAllowedBridgeUrl(legacy) ? legacy : '';
+        p.putSync('bridgeManualUrl', mu); p.flush().then(() => {}).catch((e: BusinessError) => {}); }
       if (mu && this.isAllowedBridgeUrl(mu)) { this.bridgeManual = mu; this.bridge = mu; }
       else {
         this.bridgeManual = '';
         if (u && this.isAllowedBridgeUrl(u)) { this.bridge = u; }
-        if (isPinnedBridgeUrl(this.bridge)) {
-          this.bridgeFailures = (p.getSync('bridgeFailures', 0) as number) || 0;
-          let saved = (p.getSync('lastVerifiedIp', '') as string) || '';
-          if (saved && isPrivateLanIp(saved)) { this.bridge = 'https://' + saved + ':' + BRIDGE_PORT; } } }
+        let saved = ''; try { saved = (p.getSync('lastVerifiedIp', '') as string) || ''; } catch (e) {}
+        if (saved && isPrivateLanIp(saved)) { this.bridge = 'https://' + saved + ':' + BRIDGE_PORT; } }
+      if (isPinnedBridgeUrl(this.bridge)) { this.bridgeFailures = (p.getSync('bridgeFailures', 0) as number) || 0; }
       if (t) { this.token = t; }
     } catch (e) {} }
   private saveBridgeSettings(): void {

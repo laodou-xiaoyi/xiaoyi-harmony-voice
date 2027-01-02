@@ -154,6 +154,12 @@ object BridgeDiscovery {
         }
     }
 
+    /** 固定地址只严格看 scheme/host/port：https + RFC1918 主机 + 精确 17891 端口，允许任意 path/query（/voice/... 业务请求）。 */
+    fun isPinnedLanUrl(url: String): Boolean = try {
+        val u = java.net.URI(url).parseServerAuthority()
+        u.scheme == "https" && u.port == BRIDGE_PORT && isRfc1918(u.host) && Regex("(?i)^https://[^/?#@]+:17891($|[/?#])").containsMatchIn(url)
+    } catch (_: Throwable) { false }
+
     /** 启动恢复：state.manualIp 有效则用之；否则 lastVerifiedIp 是 RFC1918 才恢复；都没有返回空串（调用方保持默认 .45）。 */
     fun startupAutoUrl(st: State): String {
         if (isRfc1918(st.manualIp)) return "https://" + st.manualIp + ":" + BRIDGE_PORT
@@ -260,8 +266,6 @@ object BridgeDiscovery {
     fun randomRequestId(): String {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
         val rnd = java.security.SecureRandom()
-        val sb = StringBuilder()
-        repeat(24) { sb.append(alphabet[rnd.nextInt(alphabet.length)]) }
-        return sb.toString()
+        return buildString { repeat(24) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
     }
 }

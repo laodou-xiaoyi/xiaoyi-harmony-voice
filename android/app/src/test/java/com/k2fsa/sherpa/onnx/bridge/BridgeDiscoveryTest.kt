@@ -48,6 +48,7 @@ object BridgeDiscoveryTest {
         testController()
         testPersistence()
         testStartupRestore()
+        testPinnedUrl()
         testBase64()
         testRealTlsFixture()
         println("SUMMARY passed=$passed failed=$failed")
@@ -140,6 +141,37 @@ object BridgeDiscoveryTest {
             BridgeDiscovery.FileStore(sf).write(st)
             check("startup: restored from file store", BridgeDiscovery.startupAutoUrl(BridgeDiscovery.FileStore(sf).read()) == "https://192.168.1.82:17891")
         } finally { dir.deleteRecursively() }
+    }
+
+    /** 追加审查 A：固定地址只看 https + RFC1918 主机 + 精确端口 17891，允许任意 path/query；端口/主机/协议伪装一律拒绝。 */
+    private fun testPinnedUrl() {
+        val good = listOf(
+            "https://192.168.1.82:17891",
+            "https://192.168.1.82:17891/voice/dictate",
+            "https://192.168.1.82:17891/voice/health",
+            "https://192.168.1.82:17891/voice/dictate/reply?requestId=AbCdEfGh12345678_iJkLmN",
+            "https://192.168.31.64:17891/voice/file?requestId=x&filename=a%20b&prompt=c",
+            "https://10.0.0.9:17891/voice/health",
+            "https://172.16.5.7:17891/voice/dictate?x=1",
+        )
+        for (u in good) check("pinned-url ok: $u", BridgeDiscovery.isPinnedLanUrl(u), u)
+        val bad = listOf(
+            "https://192.168.1.82:17892/voice/dictate",
+            "https://192.168.1.82:17890/voice/health",
+            "https://192.168.1.82/voice/health",
+            "http://192.168.1.82:17891/voice/health",
+            "https://8.8.8.8:17891/voice/health",
+            "https://192.168.1.82.evil.com:17891/voice/health",
+            "https://evil.com/192.168.1.82:17891/voice/health",
+            "https://192.168.1.82:17891@evil.com/voice/health",
+            "https://192.168.1.82:178910/voice/health",
+            "https://192.168.1.82.evil.com:17891",
+            "https://x192.168.1.82:17891/voice/health",
+            "https://192.168.01.82:17891/voice/health",
+            "https://192.168.1.82:17891x/voice/health",
+            "https://192.168.1.82:017891/voice/health",
+        )
+        for (u in bad) check("pinned-url reject: $u", !BridgeDiscovery.isPinnedLanUrl(u), u)
     }
 
     /** 终审 3：纯 Kotlin RFC4648 Base64 与 JDK 标准编码一致（离线测试环境可用 JDK 编码器作对照）。 */

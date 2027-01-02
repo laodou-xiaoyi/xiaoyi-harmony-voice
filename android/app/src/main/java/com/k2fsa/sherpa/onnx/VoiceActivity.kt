@@ -367,13 +367,8 @@ class VoiceActivity : Activity() {
         return Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/|$)").containsMatchIn(url)
     }
 
-    /** 只对“局域网 IPv4 + 端口 17891 + https”使用内置根证书与 SPKI 固定；手动任意 HTTPS 保持原规则。 */
-    private fun isPinnedBridgeUrl(url: String): Boolean {
-        return try {
-            val u = URL(url)
-            u.protocol == "https" && u.port == BridgeDiscovery.BRIDGE_PORT && BridgeDiscovery.isRfc1918(u.host) && u.path.isNullOrEmpty()
-        } catch (_: Throwable) { false }
-    }
+    /** 只对“https + 局域网 IPv4 + 端口精确 17891”使用内置根证书与 SPKI 固定，允许任意 path/query（/voice/...）；手动任意 HTTPS 保持原规则。 */
+    private fun isPinnedBridgeUrl(url: String): Boolean = BridgeDiscovery.isPinnedLanUrl(url)
 
     private fun pinnedIp(url: String): String? = try {
         val u = URL(url)

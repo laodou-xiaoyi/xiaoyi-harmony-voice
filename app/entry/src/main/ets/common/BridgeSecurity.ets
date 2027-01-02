@@ -3,17 +3,13 @@ export const DEFAULT_BRIDGE: string = 'https://192.168.1.45:17891';
 export const BRIDGE_CANDIDATES: string[] = ['https://192.168.1.45:17891', 'https://192.168.31.64:17891'];
 export const BRIDGE_PORT: number = 17891;
 const OCTET: RegExp = /^(0|[1-9]\d{0,2})$/;
-export function isPrivateLanIp(ip: string): boolean {
-  const p: string[] = ip.split('.');
+export function isPrivateLanIp(ip: string): boolean { const p: string[] = ip.split('.');
   if (p.length !== 4 || !p.every((s: string): boolean => OCTET.test(s))) return false;
   const o: number[] = p.map((s: string): number => Number(s));
   if (o[0] > 255 || o[1] > 255 || o[2] > 255 || o[3] > 255) return false;
   return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168); }
-export function isPinnedBridgeUrl(url: string): boolean {
-  if (BRIDGE_CANDIDATES.some(v => url.indexOf(v) === 0)) return true;
-  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}):17891$/.exec(url);
-  return !!m && isPrivateLanIp(m[1]);
-}
+export function isPinnedBridgeUrl(url: string): boolean { const m = /^https:\/\/([^/?#@:\s]+):17891($|[/?#])/i.exec(url);
+  return !!m && m[1].indexOf('.') >= 0 && isPrivateLanIp(m[1]); }
 // 生产桥当前自签证书的 SPKI SHA-256，证书更新时必须同步更新。
 export const DEFAULT_BRIDGE_PUBLIC_KEY_PIN: string = 'm9xTsOa846pcq3PsWNhvjjlu2a8Ow5XWWPo+T4IMAEY=';
 export const DEFAULT_BRIDGE_CA_PEM: string =

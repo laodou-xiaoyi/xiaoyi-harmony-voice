@@ -6,8 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-const here = path.dirname(fileURLToPath(import.meta.url))
-const repo = path.resolve(here, "..", "..")
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 const read = (rel) => fs.readFileSync(path.join(repo, rel), "utf8")
 const countLines = (rel) => {
   const text = read(rel)
@@ -18,10 +17,9 @@ const countLines = (rel) => {
 const walk = (dir, exts, skip = []) => {
   const out = []
   for (const name of fs.readdirSync(path.join(repo, dir))) {
-    const rel = path.posix.join(dir, name)
     if (skip.includes(name)) continue
-    if (fs.statSync(path.join(repo, rel)).isDirectory()) out.push(...walk(rel, exts, skip))
-    else if (exts.includes(path.extname(name))) out.push(rel)
+    const rel = path.posix.join(dir, name)
+    fs.statSync(path.join(repo, rel)).isDirectory() ? out.push(...walk(rel, exts, skip)) : exts.includes(path.extname(name)) && out.push(rel)
   }
   return out
 }
@@ -63,11 +61,10 @@ test("android VoiceActivity 真实引用并调用 BridgeDiscovery/BridgeUdp，�
     assert.ok(va.includes(call), `VoiceActivity.kt 未调用 ${call}`)
   }
   // 同一受控连接：sslSocketFactory 与证书校验发生在同一个 openConnection 返回的 conn 上
-  const openFn = va.slice(va.indexOf("private fun openBridgeConnection"), va.indexOf("private fun openBridgeConnection") + 1500)
+  const fnOf = (name, n) => va.slice(va.indexOf(name), va.indexOf(name) + n)
+  const openFn = fnOf("private fun openBridgeConnection", 1500), verifyFn = fnOf("private fun verifyBridgePin", 1600)
   assert.ok(openFn.includes("conn.sslSocketFactory = bridgeSslFactory"), "openBridgeConnection 未挂载固定 CA/pin 的 SSLSocketFactory")
-  const verifyFn = va.slice(va.indexOf("private fun verifyBridgePin"), va.indexOf("private fun verifyBridgePin") + 1600)
-  assert.ok(verifyFn.includes("serverCertificates"), "verifyBridgePin 未从同一连接读取证书")
-  assert.ok(verifyFn.includes("SPKI_PIN") && verifyFn.includes("certCoversIp"), "verifyBridgePin 未校验 SPKI 与 SAN")
+  assert.ok(verifyFn.includes("serverCertificates") && verifyFn.includes("SPKI_PIN") && verifyFn.includes("certCoversIp"), "verifyBridgePin 未从同一连接校验 SPKI 与 SAN")
   // 后台线程发现，不阻塞主线程；销毁时停止
   assert.ok(va.includes('"xiaoyi-bridge-discover"'), "发现未放在后台线程")
   assert.ok(/onDestroy\(\)[\s\S]{0,600}discoveryStop\s*=\s*true/.test(va), "onDestroy 未停止发现")
@@ -76,9 +73,7 @@ test("android VoiceActivity 真实引用并调用 BridgeDiscovery/BridgeUdp，�
 test("独立子预算：pc_bridge/notify/ 与安卓 Kotlin 子系统各自限行，不放宽网络模块预算", () => {
   const manifest = JSON.parse(read("architecture/tools.manifest.json"))
   assert.equal(manifest.max_network_module_lines, 360, "max_network_module_lines 不得放宽")
-  assert.equal(manifest.max_operator_tools, 17)
-  assert.equal(manifest.max_http_routes, 10)
-  assert.equal(manifest.max_target_profiles, 7)
+  assert.equal(manifest.max_operator_tools, 17); assert.equal(manifest.max_http_routes, 10); assert.equal(manifest.max_target_profiles, 7)
   assert.equal(manifest.max_main_lines_after_10_percent_reduction, 8562, "主链上限不得放宽")
   const notify = sum(walk("pc_bridge/notify", [".mjs", ".ps1"]))
   assert.ok(notify > 0 && notify <= 480, `pc_bridge/notify 行数超预算: ${notify}`)
@@ -93,7 +88,6 @@ test("独立子预算：pc_bridge/notify/ 与安卓 Kotlin 子系统各自限行
     ...walk("pc_bridge", [".py", ".ps1", ".cmd"]).filter((f) => f.split("/").length === 2),
     ...walk("app", [".ets", ".ts"], ["build", "oh_modules"]),
   ]
-  assert.ok(main.length > 10)
   const mainLines = main.reduce((n, f) => n + countLines(f), 0)
-  assert.ok(mainLines <= 8562, `主链超预算: ${mainLines}`)
+  assert.ok(main.length > 10 && mainLines <= 8562, `主链超预算: ${mainLines}`)
 })
