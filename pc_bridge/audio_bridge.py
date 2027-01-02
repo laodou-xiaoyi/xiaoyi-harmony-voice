@@ -29,7 +29,6 @@ try:
 except ImportError:  # pragma: no cover - 由运行环境决定
     pyaudio = None
 
-
 MIC_PORT = 18080
 SPK_PORT = 18081
 HOST = "127.0.0.1"
@@ -38,13 +37,11 @@ PHONE_CHANNELS = 1
 PHONE_BYTES_PER_FRAME = 2
 AUDIO_BLOCK_MS = 20
 
-
 def make_tone(freq: float, seconds: float, amplitude: float = 0.25) -> bytes:
     frames = int(PHONE_RATE * seconds)
     t = np.arange(frames, dtype=np.float32) / PHONE_RATE
     samples = (32767.0 * amplitude * np.sin(2.0 * np.pi * freq * t)).astype(np.int16)
     return samples.astype("<i2").tobytes()
-
 
 def pcm16_bytes_to_float(data: bytes) -> np.ndarray:
     usable = len(data) - (len(data) % 2)
@@ -53,12 +50,10 @@ def pcm16_bytes_to_float(data: bytes) -> np.ndarray:
     pcm = np.frombuffer(data[:usable], dtype="<i2")
     return pcm.astype(np.float32) / 32768.0
 
-
 def float_to_pcm16_bytes(samples: np.ndarray) -> bytes:
     clipped = np.clip(samples, -1.0, 1.0)
     pcm = np.rint(clipped * 32767.0).astype("<i2")
     return pcm.tobytes()
-
 
 class StreamResampler:
     """小房间友好的流式线性重采样器，跨块保留相位和低通状态。"""
@@ -110,7 +105,6 @@ class StreamResampler:
             pos -= drop
         self.pos = pos
         return np.asarray(out, dtype=np.float32)
-
 
 class PhoneAudioBridge:
     def __init__(
@@ -355,7 +349,6 @@ class PhoneAudioBridge:
                     except OSError:
                         pass
 
-
 class WindowsAudioEngine:
     """Windows 系统声音回环 -> 手机；手机麦克风 -> 虚拟麦克风。"""
 
@@ -593,7 +586,6 @@ class WindowsAudioEngine:
                 try: pa.terminate()
                 except Exception: pass
 
-
 def list_audio_devices() -> None:
     if pyaudio is None:
         print("缺少 pyaudiowpatch，请先安装依赖。")
@@ -622,7 +614,6 @@ def list_audio_devices() -> None:
     finally:
         pa.terminate()
 
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="小逸手机音响双向音频桥")
     parser.add_argument(
@@ -650,7 +641,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--verbose", action="store_true")
     return parser.parse_args()
 
-
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -674,7 +664,6 @@ def main() -> None:
         disable_virtual_mic=args.disable_virtual_mic,
     )
     bridge.run()
-
 
 if __name__ == "__main__":
     main()

@@ -5,6 +5,7 @@
   "max_target_profiles": 7,
   "baseline_main_lines": 9514,
   "max_main_lines_after_10_percent_reduction": 8562,
+  "max_network_module_lines": 360,
   "operator_tools": [
     "pc_bridge/audio_bridge.py",
     "pc_bridge/control.ps1",

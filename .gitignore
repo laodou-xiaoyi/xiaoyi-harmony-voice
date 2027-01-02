@@ -15,6 +15,7 @@ voice_bridge/logs/
 voice_bridge/*.pid
 pc_bridge/.venv/
 pc_bridge/logs/
+voice_bridge/runtime/
 pc_bridge/*.pid
 pc_bridge/__pycache__/
 __pycache__/

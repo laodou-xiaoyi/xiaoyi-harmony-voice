@@ -1642,6 +1642,7 @@ export function apply(ctx, config) {
       }
     }
     const server = tlsOptions ? https.createServer(tlsOptions, requestHandler) : http.createServer(requestHandler)
+    cfg.networkRuntime?.attach(server)
     server.requestTimeout = 60000
     server.headersTimeout = 10000
     server.on("error", (error) => console.error("[xiaoyi-voice-bridge] server error", error))
@@ -1660,6 +1661,7 @@ export function apply(ctx, config) {
       liveDictation = null
       try { if (typeof server.closeAllConnections === "function") server.closeAllConnections() } catch {}
       dictation.dispose()
+      cfg.networkRuntime?.dispose()
       server.close(() => resolve())
     })
   })

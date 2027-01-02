@@ -4,6 +4,7 @@ import path from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { apply, name } from "./index.js"
+import { startBridgeNetwork } from "./network/index.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -20,7 +21,7 @@ function parseArgs(argv) {
   return out
 }
 
-function loadConfig(args) {
+async function loadConfig(args) {
   const localDefault = path.join(HERE, "bridge.config.local.json")
   const configPath = args.config ? path.resolve(args.config) : (fs.existsSync(localDefault) ? localDefault : "")
   let config = {}
@@ -37,6 +38,7 @@ function loadConfig(args) {
   if (!merged.token) {
     throw new Error("缺少 token：请在 bridge.config.local.json 中设置 token，或设置 XIAOYI_VOICE_TOKEN。")
   }
+  await startBridgeNetwork(merged)
   return { config: merged, configPath }
 }
 
@@ -61,7 +63,7 @@ process.on("SIGINT", () => stop("SIGINT"))
 process.on("SIGTERM", () => stop("SIGTERM"))
 
 try {
-  const { config, configPath } = loadConfig(args)
+  const { config, configPath } = await loadConfig(args)
   const ctx = {
     on: () => {},
     effect: (fn) => {
