@@ -192,11 +192,13 @@ object BridgeDiscovery {
             val allVerified = ArrayList<String>()
             for (ip in list) if (verify(ip) && ip !in allVerified) allVerified.add(ip)
             if (allVerified.isEmpty()) return DiscoverResult(candidates, emptyList(), false, s.manualIp.ifEmpty { s.savedIp.ifEmpty { s.lastVerifiedIp } }, "")
+            // 手动地址仍排第一候选；手动地址验证失败而其他候选通过完整校验时允许替换（manualIp 同步为新地址，重启不回跳）。
+            val current = s.manualIp.ifEmpty { s.savedIp.ifEmpty { s.lastVerifiedIp } }
             val nextIp = allVerified[0]
-            val changed = nextIp != s.savedIp
-            if (s.manualIp.isEmpty() && changed) store.write(s.copy(savedIp = nextIp, lastVerifiedIp = nextIp, consecutiveFailures = 0))
+            val switched = nextIp != current
+            if (switched) store.write(s.copy(manualIp = if (s.manualIp.isNotEmpty()) nextIp else "", savedIp = nextIp, lastVerifiedIp = nextIp, consecutiveFailures = 0))
             else store.write(s.copy(consecutiveFailures = 0))
-            return DiscoverResult(candidates, allVerified, s.manualIp.isEmpty() && changed, nextIp, "")
+            return DiscoverResult(candidates, allVerified, switched, nextIp, if (switched && s.manualIp.isNotEmpty()) nextIp else "")
         }
 
         fun setManual(ip: String): Boolean {

@@ -327,7 +327,7 @@ struct UsbAudioBridge {
         .fontColor('#829B94').textAlign(TextAlign.Center).width('90%').lineHeight(21)
 
       Blank()
-      Text('小逸 USB 音响 · 2.2.15').fontSize(12).fontColor('#5D7872').margin({ bottom: 12 })
+      Text('小逸 USB 音响 · 2.2.16').fontSize(12).fontColor('#5D7872').margin({ bottom: 12 })
     }
     .width('100%').height('100%').padding(20).backgroundColor('#0B1816').alignItems(HorizontalAlign.Center)
   }

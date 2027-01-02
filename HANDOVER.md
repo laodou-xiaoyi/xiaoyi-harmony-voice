@@ -4,7 +4,7 @@
 >
 > 主工作目录：D:\小逸手机音响
 >
-> 最终交付版本：鸿蒙应用 2.2.15 / 安卓应用 2.2.10 / 独立语音桥 0.5.9
+> 最终交付版本：鸿蒙应用 2.2.16 / 安卓应用 2.2.11 / 独立语音桥 0.6.0
 
 这份文档面向以后接手这个项目的人或 AI。先读本页，再读 docs\架构宪法.md 和 README.md，可以避免大部分误操作。
 
@@ -14,7 +14,7 @@
 2. 两条链路严格分开：
    - AI 语音助手（听写 → AI → 语音回复）走 WiFi / 局域网 HTTPS 17891。
    - USB 音响（手机麦克风 ↔ 电脑声音）走 USB 数据线，经 HDC/ADB 反向端口 18080 / 18081。
-3. 当前语音桥同时支持两个局域网地址：https://192.168.1.45:17891 和 https://192.168.31.64:17891。鸿蒙 2.2.15 / 安卓 2.2.10 会自动选择当前能连上的地址。
+3. 当前语音桥监听电脑当前局域网地址，并用 UDP 17892 自动发现；鸿蒙 2.2.16 / 安卓 2.2.11 会先尝试已保存地址，失败后校验新地址并切换，同时保留 192.168.1.45 / 192.168.31.64 兼容。
 4. 正式启动入口是 pc_bridge\start_all.cmd（内部调用 control.ps1 -Action start）；停止入口是 stop_all.cmd；状态查看用 control.ps1 -Action status。
 5. 语音桥的正式配置在 voice_bridge\bridge.config.local.json，HTTPS 证书和私钥在 voice_bridge\tls\。这些文件被 Git 忽略，不要提交或公开。
 6. 手机 AI 语音助手需要电脑端目标 AI 窗口在前台并点进输入框；不要在普通文档窗口中发 AI 对话。
@@ -41,9 +41,9 @@
 
 | 组件 | 版本 | 位置 |
 |---|---|---|
-| 鸿蒙应用 | 2.2.15（versionCode 2021500） | D:\小逸手机音响\app\dist\xiaoyi-harmony-2.2.15.hap |
-| 安卓应用 | 2.2.10（versionCode 2021000） | D:\小逸手机音响\dist\xiaoyi-android-2.2.10-debug.apk |
-| 独立语音桥 | 0.5.9 | D:\小逸手机音响\voice_bridge |
+| 鸿蒙应用 | 2.2.16（versionCode 2021600） | D:\小逸手机音响\app\dist\xiaoyi-harmony-2.2.16.hap |
+| 安卓应用 | 2.2.11（versionCode 2021100） | D:\小逸手机音响\dist\xiaoyi-android-2.2.11-debug.apk |
+| 独立语音桥 | 0.6.0 | D:\小逸手机音响\voice_bridge |
 | USB 音频桥 | 随仓库 pc_bridge\audio_bridge.py | D:\小逸手机音响\pc_bridge |
 
 最终产物校验值：
@@ -109,7 +109,7 @@ curl.exe -sS --cacert voice_bridge\tls\bridge-cert.pem https://192.168.1.45:1789
 curl.exe -sS --cacert voice_bridge\tls\bridge-cert.pem https://192.168.31.64:17891/voice/health
 ~~~
 
-正常结果应包含：ok=true、version=0.5.9、profiles=7。
+正常结果应包含：ok=true、version=0.6.0、profiles=7。
 
 开机登录自启：
 
@@ -215,7 +215,7 @@ pc_bridge\tools\hdc.exe shell "echo | openssl s_client -connect 192.168.31.64:17
 处理：
 
 - 手机与电脑不在同一网段：切回同一 WiFi，或把电脑新 IP 同时加入证书 SAN、BridgeSecurity 候选地址、Android BRIDGE_HOSTS 和安装脚本。
-- 手机已连上但保存的是旧地址：鸿蒙 2.2.15 / 安卓 2.2.10 会自动探测并更新；也可以手动进“桥设置”修改后保存。
+- 手机已连上但保存的是旧地址：鸿蒙 2.2.16 / 安卓 2.2.11 会自动发现、完整校验并更新；也可以手动进“桥设置”修改后保存。
 - 电脑端健康检查也失败：看 voice_bridge 是否启动、17891 是否监听、tls 证书与配置是否匹配。
 - 口令不对：把 voice_bridge\bridge.config.local.json 里的 token 同步到手机“桥设置”。
 
@@ -366,7 +366,7 @@ m9xTsOa846pcq3PsWNhvjjlu2a8Ow5XWWPo+T4IMAEY=
 
 ## 7. 构建与安装
 
-### 7.1 鸿蒙 2.2.15
+### 7.1 鸿蒙 2.2.16
 
 ~~~powershell
 cd D:\小逸手机音响
@@ -382,8 +382,8 @@ C:\Users\dhs51\xiaoyi-harmony\entry\build\default\outputs\default\entry-default-
 复制最终包：
 
 ~~~powershell
-Copy-Item C:\Users\dhs51\xiaoyi-harmony\entry\build\default\outputs\default\entry-default-signed.hap app\dist\xiaoyi-harmony-2.2.15.hap -Force
-Copy-Item app\dist\xiaoyi-harmony-2.2.15.hap dist\xiaoyi-harmony-2.2.15.hap -Force
+Copy-Item C:\Users\dhs51\xiaoyi-harmony\entry\build\default\outputs\default\entry-default-signed.hap app\dist\xiaoyi-harmony-2.2.16.hap -Force
+Copy-Item app\dist\xiaoyi-harmony-2.2.16.hap dist\xiaoyi-harmony-2.2.16.hap -Force
 ~~~
 
 安装到鸿蒙手机：
@@ -394,7 +394,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_phone_
 
 签名材料在当前用户的 C:\Users\dhs51\.ohos\config 和 ASCII 构建副本；换电脑需要用 DevEco 重新签名。
 
-### 7.2 安卓 2.2.10
+### 7.2 安卓 2.2.11
 
 需要的环境：
 
@@ -418,7 +418,7 @@ cd D:\小逸手机音响\android
 android\app\build\outputs\apk\debug\app-debug.apk
 ~~~
 
-复制到 dist\xiaoyi-android-2.2.10-debug.apk。
+复制到 dist\xiaoyi-android-2.2.11-debug.apk。
 
 安装到安卓手机（手机需 ADB 授权）：
 
@@ -472,10 +472,15 @@ verify.ps1 会同时检查：
 | app\entry\src\main\ets\pages\Index.ets | 鸿蒙主页、ASR/TTS、WiFi 探测、发送/回复 |
 | app\entry\src\main\ets\pages\UsbAudioBridge.ets | 鸿蒙 USB 音响页 |
 | app\entry\src\main\ets\common\BridgeSecurity.ets | 鸿蒙内置 CA、SPKI pin、候选地址 |
+| app\entry\src\main\ets\common\BridgeDiscovery.ets | 鸿蒙 UDP 自动发现、同连接 CA/SAN/SPKI/health 校验 |
+| voice_bridge\network\ | 电脑端 IP 检测、兼容叶证书轮换、UDP 17892 发现 |
+| pc_bridge\notify\ | 地址变化桌面提示与手机端协议/接入测试 |
 | android\app\src\main\java\com\k2fsa\sherpa\onnx\VoiceActivity.kt | 安卓主页、ASR/TTS、桥地址探测与 SSL pin |
+| android\app\src\main\java\com\k2fsa\sherpa\onnx\bridge\ | 安卓自动发现、TLS 校验与状态机 |
 | android\app\src\main\java\com\k2fsa\sherpa\onnx\UsbAudioBridgeActivity.kt | 安卓 USB 音响页 |
 | architecture\tools.manifest.json | 架构预算与白名单 |
 | docs\架构宪法.md | 不可绕过的最高约束 |
+| docs\IP自动发现与门4验收_2027-01-02.md | 本轮自动发现与鸿蒙真机验收记录 |
 
 ## 10. 回滚与备份
 
@@ -496,7 +501,7 @@ verify.ps1 会同时检查：
 ## 11. 已知边界和不要做的事
 
 - Orca 当前仅支持文字，开附件前需要重新实测并修改 profile。
-- 安卓 2.2.9 及更早版本内置旧证书 pin，与 2027-01-01 轮换后的证书不兼容；使用安卓手机前必须安装 2.2.10 APK。
+- 安卓 2.2.9 及更早版本内置旧证书 pin，与 2027-01-01 轮换后的证书不兼容；使用安卓手机前必须安装 2.2.10 或更新的 2.2.11 APK。
 - 开机时手机不在线，USB 音频桥可能被跳过；port_watchdog 只恢复端口，不启动音频桥。
 - 手机草稿不是持久状态，重装/强杀前先保存。
 - 不要把 bridge.config.local.json、tls 私钥、token、keystore、模型和第三方 exe/dll 提交到 Git。
@@ -508,7 +513,7 @@ verify.ps1 会同时检查：
 
 - [ ] git status 干净，HEAD 在最终提交或其后
 - [ ] control.ps1 -Action status 显示 17891、18080、18081（USB 连接时）
-- [ ] 两个 IP 的健康检查均返回 ok=true、version=0.5.9
+- [ ] 活动局域网 IP 的健康检查返回 ok=true、version=0.6.0；UDP 17892 可响应
 - [ ] 鸿蒙/安卓手机能识别、屏幕一致、草稿不丢
 - [ ] voice_bridge\logs 无持续错误
 - [ ] 重要修改后已运行 verify.ps1 和对应平台构建

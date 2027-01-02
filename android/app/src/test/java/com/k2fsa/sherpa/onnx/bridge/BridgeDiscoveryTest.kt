@@ -105,10 +105,14 @@ object BridgeDiscoveryTest {
         val c4 = BridgeDiscovery.Controller(discover = { throw IllegalStateException("should not discover") }, verify = { true })
         val r4 = c4.onHealthResult(true)
         check("healthy: no discovery", r4.discovered.isEmpty() && !r4.switched)
-        // 手动地址不被一次失败或一次伪造回复清除
-        val c5 = BridgeDiscovery.Controller(store = BridgeDiscovery.InMemoryStore(BridgeDiscovery.State(savedIp = "192.168.1.45", manualIp = "192.168.1.45")), discover = { listOf(reply(listOf("192.168.1.82"))) }, verify = { it == "192.168.1.82" }, consecutiveFailures = 1)
+        // 手动地址验证失败且没有候选通过完整校验：保持手动地址
+        val c5 = BridgeDiscovery.Controller(store = BridgeDiscovery.InMemoryStore(BridgeDiscovery.State(savedIp = "192.168.1.45", manualIp = "192.168.1.45")), discover = { listOf(reply(listOf("192.168.1.82"))) }, verify = { false }, consecutiveFailures = 1)
         c5.onHealthResult(false, RID)
-        check("manual: survives failure+forged reply", c5.state().manualIp == "192.168.1.45" && c5.sendRequest("req-2").address == "192.168.1.45")
+        check("manual: survives when nothing verifies", c5.state().manualIp == "192.168.1.45" && c5.sendRequest("req-2").address == "192.168.1.45")
+        // 手动地址失败、新候选通过完整校验：允许替换并同步 manualIp（重启不回跳）
+        val c6 = BridgeDiscovery.Controller(store = BridgeDiscovery.InMemoryStore(BridgeDiscovery.State(savedIp = "192.168.1.45", manualIp = "192.168.1.45")), discover = { listOf(reply(listOf("192.168.1.82"))) }, verify = { it == "192.168.1.82" }, consecutiveFailures = 1)
+        val r6 = c6.onHealthResult(false, RID)
+        check("manual: verified new ip replaces manual", r6.switched && r6.nextIp == "192.168.1.82" && r6.manualOverride == "192.168.1.82" && c6.state().manualIp == "192.168.1.82" && c6.state().lastVerifiedIp == "192.168.1.82")
     }
 
     private fun testPersistence() {

@@ -71,12 +71,13 @@ export function createController(deps = {}) {
         if (v && v.ok === true) verified.push(ip)
       }
       if (!verified.length) return { discovered: candidates, switched: false }
+      const current = s.manualIp || s.savedIp || s.lastVerifiedIp
       const nextIp = verified[0]
-      const changed = nextIp !== s.savedIp
-      const manualOverride = s.manualIp && nextIp !== s.manualIp ? nextIp : ""
-      if (!s.manualIp && changed) store.write({ savedIp: nextIp, lastVerifiedIp: nextIp, consecutiveFailures: 0 })
+      const changed = nextIp !== current
+      const manualOverride = s.manualIp && changed ? nextIp : ""
+      if (changed) store.write({ manualIp: s.manualIp ? nextIp : "", savedIp: nextIp, lastVerifiedIp: nextIp, consecutiveFailures: 0 })
       else store.write({ consecutiveFailures: 0 })
-      return { discovered: candidates, verified, switched: !s.manualIp && changed, nextIp, manualOverride, inFlightRequestIdUntouched: true }
+      return { discovered: candidates, verified, switched: changed, nextIp, manualOverride, inFlightRequestIdUntouched: true }
     },
     setManual(ip) {
       if (!isRfc1918(ip)) return false

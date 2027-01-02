@@ -13,7 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $PSScriptRoot "tools"
 $adb = if ($env:ADB_EXE) { $env:ADB_EXE } else { Join-Path $tools "adb.exe" }
 if (-not (Test-Path -LiteralPath $adb)) { throw "adb.exe not found. Put platform-tools in pc_bridge\tools or set ADB_EXE." }
-if (-not $Apk) { $Apk = Join-Path $root "dist\xiaoyi-android-2.2.10-debug.apk" }
+if (-not $Apk) { $Apk = Join-Path $root "dist\xiaoyi-android-2.2.11-debug.apk" }
 if (-not (Test-Path -LiteralPath $Apk)) { throw "APK not found: $Apk" }
 
 $lines = @(& $adb devices 2>&1)

@@ -342,30 +342,23 @@ class VoiceActivity : Activity() {
                 val lines = f.readText().lines().map { it.trim() }.filter { it.isNotEmpty() }
                 if (lines.isNotEmpty()) {
                     val candidate = lines[0].trimEnd('/')
-                    if (isAllowedBridgeUrl(candidate)) { // bridge.txt 是唯一手动入口：任何合法地址（含私网 pinned）都算手动，永不被自动发现覆盖
-                        bridgeBase = candidate; bridgeManualUrl = candidate; manualUrl = candidate
-                    }
+                    if (isAllowedBridgeUrl(candidate)) { bridgeBase = candidate; bridgeManualUrl = candidate; manualUrl = candidate }
                 }
                 if (lines.size >= 2) bridgeToken = lines[1]
             }
-            // 无手动文件：从自动状态恢复（manualIp 优先作为手动，其次最后验证成功的 RFC1918 地址；都没有则保持默认 .45）
+            // 无手动文件：从自动状态恢复（manualIp 优先，其次最后验证成功的 RFC1918 地址；都没有保持默认 .45）
             if (manualUrl == null) {
-                val sf = File(filesDir, "xiaoyi-bridge-state.json")
-                val st = BridgeDiscovery.FileStore(sf).read()
+                val st = BridgeDiscovery.FileStore(File(filesDir, "xiaoyi-bridge-state.json")).read()
                 val auto = BridgeDiscovery.startupAutoUrl(st)
                 if (auto.isNotEmpty()) bridgeBase = auto
                 if (BridgeDiscovery.isRfc1918(st.manualIp)) bridgeManualUrl = auto
             }
             Log.i(TAG, "bridge config loaded: " + bridgeBase + (if (manualUrl != null) " (manual)" else " (auto)"))
-        } catch (e: Throwable) {
-            Log.e(TAG, "bridge config load failed", e)
-        }
+        } catch (e: Throwable) { Log.e(TAG, "bridge config load failed", e) }
     }
 
-    private fun isAllowedBridgeUrl(url: String): Boolean {
-        if (url.startsWith("https://")) return true
-        return Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/|$)").containsMatchIn(url)
-    }
+    private fun isAllowedBridgeUrl(url: String): Boolean =
+        url.startsWith("https://") || Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/|$)").containsMatchIn(url)
 
     /** 只对“https + 局域网 IPv4 + 端口精确 17891”使用内置根证书与 SPKI 固定，允许任意 path/query（/voice/...）；手动任意 HTTPS 保持原规则。 */
     private fun isPinnedBridgeUrl(url: String): Boolean = BridgeDiscovery.isPinnedLanUrl(url)
@@ -378,8 +371,7 @@ class VoiceActivity : Activity() {
     private fun openBridgeConnection(url: String): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         if (conn is HttpsURLConnection) {
-            conn.connectTimeout = 6000
-            conn.readTimeout = 15000
+            conn.connectTimeout = 6000; conn.readTimeout = 15000
             if (isPinnedBridgeUrl(url)) conn.sslSocketFactory = bridgeSslFactory
         }
         return conn
@@ -400,40 +392,54 @@ class VoiceActivity : Activity() {
     /** 连续失败 2 次后，后台线程做约 2 秒 UDP 发现；同一次 HTTPS 连接里完成 CA/SAN/SPKI/health 校验。 */
     private fun onBridgeFailure(requestId: String? = null) {
         val n = ++failStreak
-        val manual = bridgeManualUrl
-        // 只要存在手动地址（bridge.txt 任意合法地址，含私网 pinned），失败也不发现、不改地址
-        if (manual != null || n < 2 || activityExiting || discoveryStop || !discovering.compareAndSet(false, true)) return
+        // 当前地址（含 bridge.txt 手动地址）失败达阈值后仍启动发现；新地址须经完整 CA/SAN/SPKI/health 校验才允许替换。
+        if (n < 2 || activityExiting || discoveryStop || !discovering.compareAndSet(false, true)) return
         if (System.currentTimeMillis() - lastDiscoveredAt < 5000L) { discovering.set(false); return }
         val t = Thread({
             try {
                 val rid = BridgeDiscovery.randomRequestId()
                 val parsed = BridgeUdp.discover(rid, BridgeDiscovery.DISCOVERY_PORT, BridgeDiscovery.DISCOVERY_TIMEOUT_MS, { activityExiting || discoveryStop || Thread.currentThread().isInterrupted })
-                val packets = ArrayList<String>()
-                for (p in parsed) packets.add(p.raw)
+                val packets = ArrayList<String>(); for (p in parsed) packets.add(p.raw)
                 if (packets.isEmpty() || activityExiting || discoveryStop) return@Thread
-                val ctl = BridgeDiscovery.Controller(store = BridgeDiscovery.FileStore(File(filesDir, "xiaoyi-bridge-state.json")), discover = { packets }, verify = { ip -> BridgeDiscovery.verifyHealthOnce(ip, bridgeCaPem, BridgeDiscovery.SPKI_PIN, BridgeDiscovery.BRIDGE_PORT, 2500).first }, consecutiveFailures = 1)
+                val fs = BridgeDiscovery.FileStore(File(filesDir, "xiaoyi-bridge-state.json"))
+                val curIp = pinnedIp(bridgeBase)
+                if (curIp != null && BridgeDiscovery.isRfc1918(curIp)) fs.write(fs.read().copy(manualIp = curIp))
+                val ctl = BridgeDiscovery.Controller(store = fs, discover = { packets }, verify = { ip -> BridgeDiscovery.verifyHealthOnce(ip, bridgeCaPem, BridgeDiscovery.SPKI_PIN, BridgeDiscovery.BRIDGE_PORT, 2500).first }, consecutiveFailures = 1)
                 val res = ctl.onHealthResult(false, rid)
-                if (!res.switched || bridgeManualUrl != null || activityExiting || discoveryStop) return@Thread
+                if (!res.switched || activityExiting || discoveryStop) return@Thread
                 bridgeBase = "https://" + res.nextIp + ":" + BridgeDiscovery.BRIDGE_PORT
-                lastDiscoveredAt = System.currentTimeMillis()
-                failStreak = 0
-                Log.i(TAG, "bridge auto switched to " + bridgeBase)
+                updateBridgeTxt(res.nextIp)
+                lastDiscoveredAt = System.currentTimeMillis(); failStreak = 0; Log.i(TAG, "bridge auto switched to " + bridgeBase)
+                val switchedTo = res.nextIp + ":" + BridgeDiscovery.BRIDGE_PORT; ui.post { if (!activityExiting) { statusView.setTextColor(TEXT); statusView.text = "原地址不可用，已自动验证并切换到 $switchedTo" } }
             } catch (_: Throwable) {
             } finally {
                 discovering.set(false)
             }
         }, "xiaoyi-bridge-discover")
-        t.isDaemon = true
-        synchronized(discoverLock) { discoveryThread = t }
+        t.isDaemon = true; synchronized(discoverLock) { discoveryThread = t }
         try { t.start() } catch (e: Throwable) { discovering.set(false) }
     }
 
-    /** 应用回到前台时只对当前固定地址做一次轻量健康探测，不广播、不切换手动地址。 */
+    /** 自动切换到已验证新地址后：bridge.txt 第一行改新 URL，其余行（token）原样保留；先备份再替换。 */
+    private fun updateBridgeTxt(ip: String) {
+        try {
+            val f = File(getExternalFilesDir(null), "bridge.txt")
+            if (!f.isFile) return
+            val lines = f.readText().lines().toMutableList()
+            if (lines.isEmpty()) return
+            val url = "https://" + ip + ":" + BridgeDiscovery.BRIDGE_PORT
+            lines[0] = url; File(f.parentFile, "bridge.txt.bak").writeText(f.readText())
+            val tmp = File(f.parentFile, "bridge.txt.tmp"); tmp.writeText(lines.joinToString("\n"))
+            if (f.exists()) f.delete(); if (!tmp.renameTo(f)) File(f.parentFile, "bridge.txt.bak").copyTo(f, true)
+            tmp.delete(); bridgeBase = url; bridgeManualUrl = url
+        } catch (_: Throwable) {}
+    }
+
+    /** 应用回到前台时只对当前固定地址做一次轻量健康探测；地址切换只能来自完整验证后的发现结果。 */
     private fun probeBridgeAsync() {
         val current = bridgeBase
         if (!isPinnedBridgeUrl(current) || activityExiting) return
-        val now = System.currentTimeMillis()
-        if (now - lastProbeMs < 8000L) return
+        val now = System.currentTimeMillis(); if (now - lastProbeMs < 8000L) return
         lastProbeMs = now
         Thread({
             try {
@@ -441,13 +447,10 @@ class VoiceActivity : Activity() {
                 val (ok, why) = BridgeDiscovery.verifyHealthOnce(ip, bridgeCaPem, BridgeDiscovery.SPKI_PIN, BridgeDiscovery.BRIDGE_PORT, 1200)
                 if (ok) {
                     failStreak = 0
-                    if (!activityExiting && bridgeManualUrl == null) {
-                        try {
-                            val f = File(filesDir, "xiaoyi-bridge-state.json")
-                            val s0 = BridgeDiscovery.FileStore(f).read()
-                            BridgeDiscovery.FileStore(f).write(s0.copy(savedIp = ip, lastVerifiedIp = ip, consecutiveFailures = 0))
-                        } catch (_: Throwable) {}
-                    }
+                    if (!activityExiting) try {
+                        val fs2 = BridgeDiscovery.FileStore(File(filesDir, "xiaoyi-bridge-state.json"))
+                        fs2.write(fs2.read().copy(savedIp = ip, lastVerifiedIp = ip, consecutiveFailures = 0))
+                    } catch (_: Throwable) {}
                 } else {
                     Log.w(TAG, "bridge health probe failed: " + why)
                     onBridgeFailure()

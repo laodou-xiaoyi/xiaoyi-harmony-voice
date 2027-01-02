@@ -152,13 +152,9 @@ struct Index {
           p.putSync('bridgeUrl', u); }
         p.putSync('wifiBridgeMigrated', true);
         p.flush().then(() => {}).catch((e: BusinessError) => {}); }
-      // 手动优先：独立 bridgeManualUrl；仅旧版确实保存过 bridgeUrl（hasSync）才把旧地址迁移为手动；全新安装保持默认 .45 但不手动，允许自动发现。
+      // 仅新版桥设置显式保存的 bridgeManualUrl 算手动（排第一候选）；旧版仅 bridgeUrl 视为普通保存地址，失败后仍允许自动发现替换；全新安装用默认 .45 但不手动。
       let mu = '';
-      if (p.hasSync('bridgeManualUrl')) { mu = (p.getSync('bridgeManualUrl', '') as string); }
-      else if (p.hasSync('bridgeUrl')) {
-        const legacy = (p.getSync('bridgeUrl', DEFAULT_BRIDGE) as string) || '';
-        mu = this.isAllowedBridgeUrl(legacy) ? legacy : '';
-        p.putSync('bridgeManualUrl', mu); p.flush().then(() => {}).catch((e: BusinessError) => {}); }
+      if (p.hasSync('bridgeManualUrl')) { mu = (p.getSync('bridgeManualUrl', '') as string) || ''; }
       if (mu && this.isAllowedBridgeUrl(mu)) { this.bridgeManual = mu; this.bridge = mu; }
       else {
         this.bridgeManual = '';
@@ -959,7 +955,9 @@ struct Index {
   private saveBridgeState(ip: string): void {
     try {
       let p = this.pref();
-      p.putSync('lastVerifiedIp', ip);
+      const url = 'https://' + ip + ':' + BRIDGE_PORT;
+      p.putSync('bridgeUrl', url); p.putSync('lastVerifiedIp', ip);
+      if (p.hasSync('bridgeManualUrl')) { p.putSync('bridgeManualUrl', url); this.bridgeManual = url; }
       p.flush().then(() => {}).catch((e: BusinessError) => {});
     } catch (e) {} }
   private async probeBridge(): Promise<void> {
@@ -972,21 +970,26 @@ struct Index {
     this.onBridgeFailure(); }
   private async onBridgeFailure(): Promise<void> {
     this.bridgeFailures++;
-    if (this.bridgeManual !== '' || this.bridgeFailures < 2 || this.pageDisposed || this.bridgeCancelled || this.bridgeBusy || !isPinnedBridgeUrl(this.bridge)) return;
+    // 当前地址（含手动/旧保存地址）失败达阈值后仍启动发现；新候选须在同一 HTTPS 请求里通过 CA+SAN+SPKI+health 才允许替换。
+    if (this.bridgeFailures < 2 || this.pageDisposed || this.bridgeCancelled || this.bridgeBusy || !isPinnedBridgeUrl(this.bridge)) return;
     this.bridgeBusy = true;
     try {
       this.bridgeNote = '正在局域网内查找电脑端语音桥…';
       let discovered = await companionDiscover(companionRequestId(), { cancelled: (): boolean => this.pageDisposed || this.bridgeCancelled, socketOut: (s: socket.UDPSocket | undefined): void => { this.udpSocket = s; } });
-      if (this.pageDisposed || this.bridgeCancelled || this.bridgeManual !== '') return;
+      if (this.pageDisposed || this.bridgeCancelled) return;
       let saved = ''; try { saved = (this.pref().getSync('lastVerifiedIp', '') as string) || ''; } catch (e) {}
-      let order: string[] = companionOrder('', saved, COMPANION_KNOWN_IPS, discovered);
+      let order: string[] = companionOrder(this.bridgeManual || bridgeIpOf(this.bridge), saved, COMPANION_KNOWN_IPS, discovered);
       let next = '';
       for (let i = 0; i < order.length && !this.pageDisposed && !this.bridgeCancelled; i++) {
         if ((await verifyCompanionHealth(order[i], {})).ok) { next = order[i]; break; } }
       if (!next) { this.bridgeNote = '局域网内没找到可信任的电脑端语音桥'; return; }
       this.bridgeFailures = 0;
-      this.bridgeNote = '已自动连接到 ' + next + ':' + BRIDGE_PORT;
-      if (this.bridgeManual === '' && this.bridge !== 'https://' + next + ':' + BRIDGE_PORT) { this.bridge = 'https://' + next + ':' + BRIDGE_PORT; this.saveBridgeState(next); }
+      const url = 'https://' + next + ':' + BRIDGE_PORT;
+      if (this.bridge !== url) {
+        this.bridge = url; this.saveBridgeState(next);
+        this.bridgeNote = '原地址不可用，已自动验证并切换到 ' + next + ':' + BRIDGE_PORT;
+        this.status = this.bridgeNote;
+      } else { this.bridgeNote = '已确认连接到 ' + next + ':' + BRIDGE_PORT; }
     } catch (e) {
     } finally {
       this.bridgeBusy = false; } }
@@ -1259,7 +1262,7 @@ struct Index {
   SettingsPanel() {
     Column({ space: 12 }) {
       Text('桥设置').fontSize(22).fontColor('#74F2CE').fontWeight(FontWeight.Bold)
-      Text('填写电脑端语音桥的地址和口令。Wi‑Fi 自动支持 https://192.168.1.45:17891 和 https://192.168.31.64:17891，并选择能连上的地址；连续失败会在局域网内自动发现并校验新地址（手动地址不会被覆盖）。局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。' + (this.bridgeNote ? '\n' + this.bridgeNote : ''))
+      Text('填写电脑端语音桥的地址和口令。Wi‑Fi 自动支持 https://192.168.1.45:17891 和 https://192.168.31.64:17891，并选择能连上的地址；连续失败会在局域网内自动发现并校验新地址，校验通过后切换并在主界面提示（手动保存的地址优先尝试，不会被静默覆盖）。局域网 HTTPS 会校验内置证书与公钥指纹。口令只保存本机且不参与系统备份。' + (this.bridgeNote ? '\n' + this.bridgeNote : ''))
         .fontSize(13).fontColor('#7E9C96').width('90%')
       TextInput({ placeholder: 'https://192.168.1.45:17891', text: this.setUrl })
         .fontSize(16).height(50).width('90%').backgroundColor('#102622').fontColor('#ECF5F2').placeholderColor('#5D7872').borderRadius(12)
@@ -1395,7 +1398,7 @@ struct Index {
             Button('词库').fontSize(15).height(56).layoutWeight(0.60).padding({ left: 3, right: 3 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
               .onClick(() => { this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 }) }
-        Text('小逸语音助手 · 鸿蒙版 2.2.15\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.16\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; }) } }
     .width('100%').height('100%').padding(20).backgroundColor('#0B1816') } }

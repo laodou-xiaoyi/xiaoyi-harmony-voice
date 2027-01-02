@@ -237,7 +237,7 @@ class UsbAudioBridgeActivity : Activity() {
         root.addView(spacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val footer = TextView(this)
-        footer.text = "小逸 USB 音响 · 2.2.10"
+        footer.text = "小逸 USB 音响 · 2.2.11"
         footer.textSize = 12f
         footer.setTextColor(Color.rgb(93, 120, 114))
         footer.gravity = Gravity.CENTER_HORIZONTAL
