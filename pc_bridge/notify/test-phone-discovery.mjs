@@ -4,7 +4,7 @@ import { PROTOCOL, SERVICE, BRIDGE_PORT, SPKI_PIN, parseResponse, orderedCandida
 
 const rid = "AbCdEfGh12345678_iJkLmN"
 const reply = (ips, overrides = {}) => Buffer.from(JSON.stringify({ protocol: PROTOCOL, version: 1, type: "response", service: SERVICE, requestId: rid, bridgePort: BRIDGE_PORT, addresses: ips, ...overrides }), "utf8")
-const healthy = { ok: true, standalone: true, version: "0.6.0", profiles: 7, metrics: { requests: 1 } }
+const healthy = { ok: true, standalone: true, version: "0.6.1", profiles: 7, metrics: { requests: 1 } }
 const verifier = (validIps, health = healthy) => (ip, tls) => {
   if (!validIps.includes(ip)) return { ok: false, reason: "spki_or_ca" }
   if (tls && tls.requireSan && !tls.requireSan.includes(ip)) return { ok: false, reason: "san" }

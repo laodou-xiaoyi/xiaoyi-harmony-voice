@@ -75,11 +75,11 @@ object BridgeDiscoveryTest {
     }
 
     private fun testHealth() {
-        val good = org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"0.6.0\",\"profiles\":7,\"metrics\":{}}")
+        val good = org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"0.6.1\",\"profiles\":7,\"metrics\":{}}")
         check("health: real bridge", BridgeDiscovery.isXiaoyiHealth(good))
         check("health: not xiaoyi", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"x\",\"profiles\":7}")))
-        check("health: wrong profiles", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"0.6.0\",\"profiles\":3,\"metrics\":{}}")))
-        check("health: ok false", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":false,\"standalone\":true,\"version\":\"0.6.0\",\"profiles\":7,\"metrics\":{}}")))
+        check("health: wrong profiles", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"0.6.1\",\"profiles\":3,\"metrics\":{}}")))
+        check("health: ok false", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":false,\"standalone\":true,\"version\":\"0.6.1\",\"profiles\":7,\"metrics\":{}}")))
         check("health: missing version", !BridgeDiscovery.isXiaoyiHealth(org.json.JSONObject("{\"ok\":true,\"standalone\":true,\"version\":\"\",\"profiles\":7,\"metrics\":{}}")))
     }
 
@@ -223,8 +223,8 @@ object BridgeDiscoveryTest {
             ports[kind] = srv.localPort
             servers.add(srv)
             val body = when (kind) {
-                "health" -> "{\"ok\":true,\"standalone\":true,\"version\":\"0.6.0\",\"profiles\":3,\"metrics\":{}}"
-                else -> "{\"ok\":true,\"standalone\":true,\"version\":\"0.6.0\",\"profiles\":7,\"metrics\":{}}"
+                "health" -> "{\"ok\":true,\"standalone\":true,\"version\":\"0.6.1\",\"profiles\":3,\"metrics\":{}}"
+                else -> "{\"ok\":true,\"standalone\":true,\"version\":\"0.6.1\",\"profiles\":7,\"metrics\":{}}"
             }
             val t = Thread {
                 while (!srv.isClosed) {

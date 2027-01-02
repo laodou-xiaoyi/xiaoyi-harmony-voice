@@ -11,8 +11,8 @@ android {
         applicationId 'cn.xiaoyi.voice'
         minSdk 24
         targetSdk 33
-        versionCode 2021100
-        versionName '2.2.11'
+        versionCode 2021200
+        versionName '2.2.12'
     }
 
     buildTypes {

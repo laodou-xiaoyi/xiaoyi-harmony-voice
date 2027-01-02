@@ -27,7 +27,7 @@ import { cleanReplyForDisplay } from "./reply_format.js"
 import { speechSegments } from "./stream/speech_segments.mjs"
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.6.0"
+const BRIDGE_VERSION = "0.6.1"
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
 const MAX_FILE_BODY = 64 * 1024 * 1024

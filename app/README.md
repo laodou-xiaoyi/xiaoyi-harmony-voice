@@ -1,6 +1,6 @@
 # 小逸鸿蒙版（HarmonyOS NEXT）
 
-当前版本：2.2.16（versionCode 2021600），面向 Mate60 / HarmonyOS NEXT。
+当前版本：2.2.17（versionCode 2021700），面向 Mate60 / HarmonyOS NEXT。
 
 ## 已实现
 
@@ -13,7 +13,7 @@
 - 拍照、选文件、直接粘贴文字发送。
 - 手动词库新增完整词条；一次性最长匹配；自动学习仅在发送成功后保存；词条作为 `sysGeneralLexicon` 热词参与识别。
 - 环形 PCM 缓冲、资源释放、TTS requestId 对齐、断网同编号重试一次、7 分钟回复轮询超时；TTS 按 `CompleteResponse.type` 区分合成完成（0）与播放完成（1），播放中主按钮全程可停止朗读。
-- 版本 2.2.16，release 构建不含 sourceMaps。
+- 版本 2.2.17，release 构建不含 sourceMaps。
 - 应用启动器名称为“AI语音助手”，图标使用逸穹 ELYRIUM A版（穹心·一旗星芒）分层图标资源。
 - 主界面与 USB 音响页的切换开关、主按钮和功能按钮采用统一的微立体样式（上下渐变、亮边、轻投影）。
 - 主界面：AI语音助手标题、副标题、卡片式“你 / AI”、单个主按钮、“拍照给AI / 选文件发给AI / 实时听写 / 词库”四入口；听写页和词库页都有返回 AI 助手按钮，系统返回键也能关闭。实时听写取消整段“清除”，点文字即可暂停改错，点“改好了，继续听写”后在修改后的内容后面继续追加。
@@ -38,8 +38,8 @@ node Y:/tools/package/dist/cli.js build --modules entry --product default --buil
 
 ## 当前产物
 
-- 文件：`dist/xiaoyi-harmony-2.2.16.hap` 与 `../dist/xiaoyi-harmony-2.2.16.hap`
-- 版本：2.2.16
+- 文件：`dist/xiaoyi-harmony-2.2.17.hap` 与 `../dist/xiaoyi-harmony-2.2.17.hap`
+- 版本：2.2.17
 - SHA-256：`C3884D0505A7C2EE755003619C90290462D1263C5DF2A04ADF7E29A615D7FC4D`
 - release、非 debug、无 sourceMaps
 

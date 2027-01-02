@@ -233,7 +233,7 @@ test("22-25 end-to-end verification chain, real scan observation, module line bu
   assert.equal(leaf.ok, true)
   const server = https.createServer({ cert: leaf.chain, key: keyPem }, (req, res) => {
     res.setHeader("Content-Type", "application/json")
-    res.end(JSON.stringify({ ok: true, version: "0.6.0", standalone: true, profiles: 7, metrics: { requests: 1 } }))
+    res.end(JSON.stringify({ ok: true, version: "0.6.1", standalone: true, profiles: 7, metrics: { requests: 1 } }))
   })
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   const port = server.address().port

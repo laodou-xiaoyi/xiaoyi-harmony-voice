@@ -11,7 +11,7 @@
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
 - 公开宣传页：[https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/](https://laodou-xiaoyi.github.io/xiaoyi-harmony-voice/)
-- 局域网 IP 自动发现正式发布：[v2.2.16](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.2.16)；包含鸿蒙 v2.2.16、安卓 v2.2.11（调试签名）与独立语音桥 0.6.0。
+- 流式回复与局域网 IP 自动发现正式发布：[v2.2.17](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.2.17)；包含鸿蒙 v2.2.17、安卓 v2.2.12（调试签名）与独立语音桥 0.6.1。
 - 历史版本：[v2.1.1](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/tag/v2.1.1) 电脑端 ADB/HDC 守护修复。
 - 发布文案与素材索引（抖音、小红书、B站、微博、微信视频号、YouTube Shorts）：[docs/promo/publish/README.md](docs/promo/publish/README.md)
 - 整包发布素材：[xiaoyi-promo-publish-kit-v2.zip](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.1.1/xiaoyi-promo-publish-kit-v2.zip)
@@ -19,7 +19,7 @@
 
 同一套应用只保留两个功能：
 
-1. **AI 语音助手**：手机本地语音识别/朗读，通过电脑端“小逸语音桥”把文字送进 WorkBuddy、Orca、DSH/DeepSeek、ChatGPT/Codex 桌面端、豆包、Qoder 等 AI 软件，并把回复取回手机朗读。
+1. **AI 语音助手**：手机本地语音识别/朗读，通过电脑端“小逸语音桥”把文字送进 WorkBuddy、Orca、DSH/DeepSeek、ChatGPT/Codex 桌面端、豆包、Qoder 等 AI 软件。AI 回复生成中会按完整句实时送到手机并马上朗读；电脑仍在继续处理时，超时时间会随进度自动顺延。
 2. **USB 音响**：通过 USB 数据线把手机麦克风上传电脑，把电脑声音回传手机扬声器，电脑侧使用 VB-CABLE 暴露给任意语音软件。
 
 除 AI 对话外，手机也能作为**电脑实时听写输入**使用：把光标放进 WPS 文字/表格、记事本、文本编辑器或浏览器搜索栏，点手机上的“实时听写”按钮后，手机边说边把识别文字同步到电脑当前光标框；手机改字会同步修改电脑；听写中取消整段“清除”，点文字即可暂停改错，改完点“改好了，继续听写”后在修改后的内容后面继续追加。主按钮“开始说话”固定走 AI 对话，窗口识别失败时只提示，不会自动进入听写。普通编辑框只同步文字，不自动回车，也不读取回复；电脑焦点换到别的输入框时会立即停止同步。AI 对话窗口仍沿用原来的“发送、回复、手机朗读”流程。
@@ -30,21 +30,21 @@
 
 | 组件 | 状态 |
 |---|---|
-| 鸿蒙应用 2.2.16 | 适配桥 `0.6.0`：自动发现电脑当前局域网 IP，完整验证 CA/SAN/SPKI/health 后切换并把新地址持久化；保留拍照/文件补充说明、TTS 打断、实时听写与 USB 音响模式 |
-| 安卓应用 2.2.11 | 适配桥 `0.6.0`：自动发现与证书固定、重启恢复已验证地址；保留拍照/文件补充说明与实时听写，识别文字原样发送 |
+| 鸿蒙应用 2.2.17 | 适配桥 `0.6.1`：生成中逐句流式朗读、进度超时顺延、最终句不丢不重；保留局域网 IP 自动发现、证书校验、TTS 打断、实时听写与 USB 音响模式 |
+| 安卓应用 2.2.12 | 适配桥 `0.6.1`：生成中逐句流式朗读、进度超时顺延、最终句不丢不重；保留自动发现、证书固定、重启恢复、拍照/文件补充说明与实时听写 |
 | 共享 USB 音频桥 | 已通过 660 Hz 声学回环验收（CABLE Output 录得 660.0 Hz） |
-| 独立语音桥 0.6.0 | 支持动态叶证书兼容旧 CA/pin、UDP 17892 自动发现、地址变化提示；保留 Orca 最终正文、ChatGPT/Codex 注释引用兼容与附件说明 |
+| 独立语音桥 0.6.1 | 新增生成中 `speechSegments` 完整句流式回传、`progressAt` 进度心跳、累计去重与最终句补读；保留动态叶证书、UDP 17892 自动发现、地址变化提示与全部客户端通道 |
 | WorkBuddy AI | 已实测：桌面窗口直发（文字/图片），发送后从本机会话 JSONL 取回回复；默认走 WorkBuddy 桌面端当前模型 |
 | Orca | 已实测：桌面窗口直发文字，发送后从 Orca 本地会话库读取本轮完成后的最后一条正式回复；当前仅支持文字 |
 | DSH / DeepSeek | WiFi 独立桥检测到前台 DSH 时，代理到本机 DSH 桌面插件；用户语音和回复显示在当前 DSH 桌面对话，不再转后台 CLI |
 | 豆包工作 | 已实测：UIA 注入、发送、回复提取成功 |
 | ChatGPT / Codex 桌面端 | 已用真实窗口结构 + 专用提取器测试验证（正文/焦点/回复规则） |
 | Qoder CN / 元宝 | Qoder CN 已实测；元宝走通用 UIA 基线差分，响应会标注 `targetVerified=false` |
-| Word / WPS / 记事本 / 文本编辑器 / 表格单元格 / 搜索栏 | 实时听写：边说边同步、改字删字、不自动回车、切窗口立即停机；2.2.16 / 2.2.11 支持暂停改字后继续追加，并取消整段清除 |
+| Word / WPS / 记事本 / 文本编辑器 / 表格单元格 / 搜索栏 | 实时听写：边说边同步、改字删字、不自动回车、切窗口立即停机；2.2.17 / 2.2.12 支持暂停改字后继续追加，并取消整段清除 |
 
 图片/文件发送支持范围：**豆包工作**已实测通过；**DSH 插件模式**支持图片/文件；**WorkBuddy 桌面端**已端到端实测图片和文件发图并取回回复；**ChatGPT / Codex 桌面端**已接通图片/文件粘贴附件与图片回复提取（需等当前回答结束后再拍/再传）；**Qoder/元宝**支持通用图片/文件附件。DeepSeek 独立通道与 **Orca** 当前仅支持文字。
 
-详细记录见 [AI 客户端实测记录](docs/AI客户端实测记录_2026-12-27.md)、[双模式整合验收记录](docs/双模式整合验收记录_2026-12-27.md) 与 [IP 自动发现和鸿蒙门 4 验收](docs/IP自动发现与门4验收_2027-01-02.md)。
+详细记录见 [AI 客户端实测记录](docs/AI客户端实测记录_2026-12-27.md)、[双模式整合验收记录](docs/双模式整合验收记录_2026-12-27.md)、[IP 自动发现和门 4 验收](docs/IP自动发现与门4验收_2027-01-02.md) 与 [流式回复与超时修复](docs/流式回复与超时修复_2027-01-02.md)。
 
 双网段桥地址升级见 [双网段桥地址支持记录](docs/双网段桥地址支持记录_2027-01-01.md)。
 
@@ -94,7 +94,7 @@
 3. 打开桌面上名为“AI语音助手”的应用；Wi‑Fi 地址自动在 `https://192.168.1.45:17891` 和 `https://192.168.31.64:17891` 中选择，首次安装需在“桥设置”确认口令与电脑一致。
 4. 顶部点“USB 音响”验证虚拟声卡；点“AI 语音助手”返回。
 
-安装包：[xiaoyi-harmony-2.2.16.hap](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.16/xiaoyi-harmony-2.2.16.hap)（本地路径 `dist/xiaoyi-harmony-2.2.16.hap`）
+安装包：[xiaoyi-harmony-2.2.17.hap](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.17/xiaoyi-harmony-2.2.17.hap)（本地路径 `dist/xiaoyi-harmony-2.2.17.hap`）
 
 ### 安卓版
 
@@ -109,7 +109,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File pc_bridge\install_androi
    `/sdcard/Android/data/cn.xiaoyi.voice/files/models/`
 4. 顶部两个按钮分别为“AI 语音助手 / USB 音响”。
 
-安装包：[xiaoyi-android-2.2.11-debug.apk](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.16/xiaoyi-android-2.2.11-debug.apk)（本地路径 `dist/xiaoyi-android-2.2.11-debug.apk`）
+安装包：[xiaoyi-android-2.2.12-debug.apk](https://github.com/laodou-xiaoyi/xiaoyi-harmony-voice/releases/download/v2.2.17/xiaoyi-android-2.2.12-debug.apk)（本地路径 `dist/xiaoyi-android-2.2.12-debug.apk`）
 
 完整步骤见 [安装与打包说明](docs/安装与打包说明.md) 和 [功能使用说明书](docs/手机当音响_功能使用说明书.md)。
 

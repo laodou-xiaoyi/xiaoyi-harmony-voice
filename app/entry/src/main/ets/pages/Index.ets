@@ -1416,7 +1416,7 @@ struct Index {
             Button('词库').fontSize(15).height(56).layoutWeight(0.60).padding({ left: 3, right: 3 }).linearGradient({ angle: 180, colors: [['#2A5A4F', 0.0], ['#193B34', 0.55], ['#0D2420', 1.0]] }).border({ width: 1, color: '#3B7567' }).borderRadius(18).shadow({ radius: 8, color: '#66000000', offsetX: 0, offsetY: 4 }).fontColor('#68ECC4')
               .onClick(() => { this.vocabRows = this.loadVocab(); this.showVocab = true; })
           }.width('100%').margin({ top: 12 }) }
-        Text('小逸语音助手 · 鸿蒙版 2.2.16\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
+        Text('小逸语音助手 · 鸿蒙版 2.2.17\nAI 语音助手 / USB 音响双模式 · 实时听写\n离线识别 · 文字只在本机与电脑之间\n点这里修改桥设置')
           .fontSize(12).fontColor('#829B94').textAlign(TextAlign.Center).lineHeight(16).margin({ top: 20 })
           .onClick(() => { this.endLiveSession(true); this.setUrl = this.bridge; this.setToken = this.token; this.showSettings = true; }) } }
     .width('100%').height('100%').padding(20).backgroundColor('#0B1816') } }
