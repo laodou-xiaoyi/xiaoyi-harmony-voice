@@ -83,13 +83,16 @@ export async function startBridgeNetwork(config = {}, deps = {}) {
           const next = Array.from(new Set([ip, ...state.lastSuccessfulAddresses])).slice(0, 4)
           if (next.join(",") !== state.lastSuccessfulAddresses.join(",")) { state.lastSuccessfulAddresses = next; saveState(state, stateFile) }
         })
+        let reloadOk = true
         if (active.ok && !applySecureContext(srv, active.chain, active.key)) {
           logger({ event: "cert_reload_failed", reason: "attach setSecureContext failed" })
-          const back = rollbackLeaf(tlsDir, rootCert, rootKey)
-          active = { ok: false, chain: back.chain, key: fs.readFileSync(rootKey, "utf8"), meta: null, info: rootInfo }
-          applySecureContext(srv, back.chain, active.key)
+          const back = rollbackLeaf(tlsDir, rootCert, rootKey), key = fs.readFileSync(rootKey, "utf8")
+          active = back.ok ? { ok: true, chain: back.chain, key, meta: back.meta, info: certInfo(back.chain) } : { ok: false, chain: back.chain, key, meta: null, info: rootInfo }
+          reloadOk = applySecureContext(srv, back.chain, key)
+          if (!reloadOk) active = { ok: false, chain: "", key, meta: null, info: rootInfo }
         }
-        advertisedIps = computeAdvertised()
+        if (reloadOk) { state.certificate = active.ok ? metaOf(active.info) : null; saveState(state, stateFile) }
+        advertisedIps = reloadOk ? computeAdvertised() : []
         discovery = startDiscovery({ port: Number(config.discoveryPort) || 17892, getAddresses: () => advertisedIps, getSources: () => activeInterfaces, getBridgePort: () => Number(config.port) || 17891, logger })
         discovery.start()
         timer = setInterval(() => { try { prepare() } catch (e) { logger({ event: "network_poll_failed", reason: e.code || "error" }) } }, POLL_MS)
@@ -99,7 +102,17 @@ export async function startBridgeNetwork(config = {}, deps = {}) {
       getAdvertisedAddresses: () => advertisedIps.slice(),
       getState: () => state,
       refresh: prepare,
-      rollback() { if (!server) return false; const back = rollbackLeaf(tlsDir, rootCert, rootKey); return applySecureContext(server, back.chain, fs.readFileSync(rootKey, "utf8")) },
+      rollback() {
+        if (!server) return false
+        const back = rollbackLeaf(tlsDir, rootCert, rootKey), key = fs.readFileSync(rootKey, "utf8")
+        if (!applySecureContext(server, back.chain, key)) return false
+        active = back.ok ? { ok: true, chain: back.chain, key, meta: back.meta, info: certInfo(back.chain) } : { ok: false, chain: back.chain, key, meta: null, info: rootInfo }
+        state.certificate = back.ok ? metaOf(back.meta) : null
+        state.updatedAt = new Date(now()).toISOString()
+        saveState(state, stateFile)
+        advertisedIps = computeAdvertised()
+        return true
+      },
     }
     config.networkRuntime = runtime
     return runtime

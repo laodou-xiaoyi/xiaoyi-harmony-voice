@@ -262,7 +262,8 @@ test("22-25 end-to-end verification chain, real scan observation, module line bu
 })
 
 test("blockers 1-5: backup without chainPath, no advertise before setSecureContext, fail-safe, real netmask, latest-first history", async () => {
-  const dir = tmp()
+  const dir = tmp(), cleanDirs = [dir]
+  try {
   // 1) 连续激活：previous 为第一次链，meta 不含路径，rollback 成功
   const fixture = makeFixtureRoot(dir)
   const leaf1 = issueLeaf({ openssl: BIN, rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, addresses: ["192.168.1.45"], pin: fixture.pin })
@@ -276,15 +277,15 @@ test("blockers 1-5: backup without chainPath, no advertise before setSecureConte
 
   // 2) setSecureContext 失败前不公布新 IP；恢复后可切换
   const iso = tmp(), tlsDir = path.join(iso, "tls"), stateFile = path.join(iso, "runtime", "network-state.json")
+  cleanDirs.push(iso)
   fs.mkdirSync(tlsDir, { recursive: true })
-  const isoRoot = path.join(tlsDir, "bridge-cert.pem"), isoKey = path.join(tlsDir, "bridge-key.pem")
-  fs.copyFileSync(REAL_ROOT, isoRoot); fs.copyFileSync(REAL_KEY, isoKey)
+  assert.equal(fs.existsSync(path.join(tlsDir, "bridge-key.pem")), false, "测试不复制生产私钥")
   const state = { schema: 1, updatedAt: "", currentAddresses: ["192.168.1.45"], lastSuccessfulAddresses: ["192.168.1.45"], certificate: null }
   const cfg = { port: 17891, discoveryPort: 17912 }
   const logs = []
   let failContext = true
   const fakeServer = { setSecureContext() { if (failContext) throw new Error("reload failed") }, on() {} }
-  const rt = await startBridgeNetwork(cfg, { state, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, openssl: BIN, enumerate: () => ["192.168.1.82"], enumerateIfaces: () => [{ address: "192.168.1.82", prefixLength: 24 }], logger: (e) => logs.push(e) })
+  const rt = await startBridgeNetwork(cfg, { state, stateFile, tlsDir, rootCert: REAL_ROOT, rootKey: REAL_KEY, openssl: BIN, enumerate: () => ["192.168.1.82"], enumerateIfaces: () => [{ address: "192.168.1.82", prefixLength: 24 }], logger: (e) => logs.push(e) })
   const chainPath = path.join(tlsDir, "bridge-leaf-chain.pem")
   const chainBefore = fs.readFileSync(chainPath, "utf8")
   rt.attach(fakeServer)
@@ -303,7 +304,7 @@ test("blockers 1-5: backup without chainPath, no advertise before setSecureConte
   assert.equal(cfg2.tlsCert, "keep.pem")
   assert.equal(r1.getAdvertisedAddresses().length, 0)
   r1.attach({ on() {} })
-  const r2 = await startBridgeNetwork({ ...cfg2 }, { state, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, enumerate: () => { throw new Error("probe exploded") }, logger: () => {} })
+  const r2 = await startBridgeNetwork({ ...cfg2 }, { state, stateFile, tlsDir, rootCert: REAL_ROOT, rootKey: REAL_KEY, enumerate: () => { throw new Error("probe exploded") }, logger: () => {} })
   assert.equal(r2.getState(), null)
   r2.attach({ on() {} })
   r2.dispose()
@@ -318,7 +319,7 @@ test("blockers 1-5: backup without chainPath, no advertise before setSecureConte
 
   // 5) 最近成功地址最新在前，不被数值排序打乱
   const histState = { schema: 1, updatedAt: "", currentAddresses: ["192.168.1.82"], lastSuccessfulAddresses: ["192.168.1.45"], certificate: null }
-  const rt3 = await startBridgeNetwork({ port: 17891, discoveryPort: 17913 }, { state: histState, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, openssl: BIN, enumerate: () => ["192.168.1.82"], logger: () => {} })
+  const rt3 = await startBridgeNetwork({ port: 17891, discoveryPort: 17913 }, { state: histState, stateFile, tlsDir, rootCert: REAL_ROOT, rootKey: REAL_KEY, openssl: BIN, enumerate: () => ["192.168.1.82"], logger: () => {} })
   let secureHandler
   rt3.attach({ on(ev, fn) { if (ev === "secureConnection") secureHandler = fn }, setSecureContext() {} })
   secureHandler({ localAddress: "192.168.1.82" })
@@ -326,4 +327,41 @@ test("blockers 1-5: backup without chainPath, no advertise before setSecureConte
   secureHandler({ localAddress: "192.168.1.45" })
   assert.deepEqual(rt3.getState().lastSuccessfulAddresses, ["192.168.1.45", "192.168.1.82"])
   rt3.dispose()
+  } finally {
+    for (const d of cleanDirs) fs.rmSync(d, { recursive: true, force: true })
+  }
+})
+
+test("last fixes: attach fallback uses previous leaf, rollback syncs active/state/advertised", async () => {
+  const dir = tmp()
+  try {
+    const tlsDir = path.join(dir, "tls"), stateFile = path.join(dir, "runtime", "network-state.json")
+    fs.mkdirSync(tlsDir, { recursive: true })
+    const leaf1 = issueLeaf({ openssl: BIN, rootCertPath: REAL_ROOT, keyPath: REAL_KEY, tlsDir, addresses: ["192.168.1.45"] })
+    const leaf2 = issueLeaf({ openssl: BIN, rootCertPath: REAL_ROOT, keyPath: REAL_KEY, tlsDir, addresses: ["192.168.1.45", "192.168.1.82"] })
+    const a1 = activateLeaf(tlsDir, REAL_ROOT, REAL_KEY, leaf1, null)
+    const a2 = activateLeaf(tlsDir, REAL_ROOT, REAL_KEY, leaf2, a1.meta)
+    assert.equal(a2.ok, true, a2.reason)
+    const state = { schema: 1, updatedAt: "", currentAddresses: ["192.168.1.45", "192.168.1.82"], lastSuccessfulAddresses: ["192.168.1.45"], certificate: null }
+    let currentContext = ""
+    const fakeServer = {
+      on() {},
+      setSecureContext(ctx) {
+        if (ctx.cert === a2.chain) throw new Error("new leaf rejected")
+        currentContext = ctx.cert
+      },
+    }
+    const rt = await startBridgeNetwork({ port: 17891, discoveryPort: 17914 }, { state, stateFile, tlsDir, rootCert: REAL_ROOT, rootKey: REAL_KEY, openssl: "", enumerate: () => ["192.168.1.45", "192.168.1.82"], enumerateIfaces: () => ["192.168.1.45", "192.168.1.82"].map((address) => ({ address, prefixLength: 24 })), logger: () => {} })
+    rt.attach(fakeServer)
+    assert.equal(currentContext, a1.chain, "attach 回退到上一张叶证书")
+    assert.deepEqual(rt.getAdvertisedAddresses().sort(), ["192.168.1.45"], "按上一张叶证书 SAN 公布地址")
+    assert.equal(rt.getState().certificate.serial, certInfo(a1.chain).serial)
+    assert.equal(rt.rollback(), true)
+    assert.equal(currentContext, a1.chain)
+    assert.equal(rt.getState().certificate.serial, certInfo(a1.chain).serial)
+    assert.deepEqual(rt.getAdvertisedAddresses().sort(), ["192.168.1.45"])
+    rt.dispose()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
