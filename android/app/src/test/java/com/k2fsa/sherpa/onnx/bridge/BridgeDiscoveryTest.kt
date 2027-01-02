@@ -9,7 +9,8 @@ import javax.net.ssl.SSLContext
 /**
  * 门 3 安卓端离线 JVM 测试入口（不依赖 JUnit/Android runtime）。
  * 编译：kotlinc BridgeDiscovery.kt BridgeUdp.kt BridgeDiscoveryTest.kt -> kotlin BridgeDiscoveryTest
- * 运行前可通过 -DXIAOYI_TEST_FIXTURE=<dir> 注入 openssl 生成的 CA/叶证书夹具；未注入时跳过证书类断言。
+ * 运行：仓库根执行 android\run-bridge-tests.cmd（自动生成/复用 openssl 夹具、编译并运行全部用例）。
+ * 夹具目录通过 -DXIAOYI_TEST_FIXTURE=<dir> 传入；未注入时跳过证书类断言。
  */
 object BridgeDiscoveryTest {
     private var passed = 0
@@ -243,28 +244,29 @@ object BridgeDiscoveryTest {
             val shared = ports["good"] ?: -1
             if (shared > 0 && ports.containsKey("badpin") && ports.containsKey("badca") && ports.containsKey("health")) {
                 // 1) 正例：同一连接里 CA 信任根 + IP SAN + SPKI pin + health 全部通过
-                val ok = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, shared, 3000)
+                val ok = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, shared, 3000, allowLoopback = true)
                 check("tls: same-connection CA+SAN+SPKI+health ok", ok.first, ok.second)
                 // 2) 错误 pin：同一连接里拒绝
-                val badPin = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, "AAAA", ports["badpin"]!!, 3000)
+                val badPin = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, "AAAA", ports["badpin"]!!, 3000, allowLoopback = true)
                 check("tls: wrong SPKI pin rejected", !badPin.first && badPin.second == "pin", badPin.toString())
                 // 3) 错误 CA：握手阶段即失败，不进入 HTTP
                 val otherCa = File(dir, "other-ca.pem")
-                val badCa = if (otherCa.isFile) BridgeDiscovery.verifyHealthOnce("127.0.0.1", otherCa.readText(), pin, ports["badca"]!!, 3000)
-                else BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem.replace("A", "B"), pin, ports["badca"]!!, 3000)
+                val badCa = if (otherCa.isFile) BridgeDiscovery.verifyHealthOnce("127.0.0.1", otherCa.readText(), pin, ports["badca"]!!, 3000, allowLoopback = true)
+                else BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem.replace("A", "B"), pin, ports["badca"]!!, 3000, allowLoopback = true)
                 check("tls: wrong CA rejected at handshake", !badCa.first && badCa.second.startsWith("tls:"), badCa.toString())
                 // 4) health 内容不是小逸（profiles=3）被拒绝
-                val badHealth = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, ports["health"]!!, 3000)
+                val badHealth = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, ports["health"]!!, 3000, allowLoopback = true)
                 check("tls: non-xiaoyi health rejected", !badHealth.first && badHealth.second == "health", badHealth.toString())
                 // 5) 证书只含 DNS SAN、不含 IP SAN：同一连接被拒绝（JSSE 先做端点身份校验会在握手阶段抛错；若放行则由 certCoversIp 报 san）
                 if (ports.containsKey("nosan")) {
-                    val badSan = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, ports["nosan"]!!, 3000)
+                    val badSan = BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, ports["nosan"]!!, 3000, allowLoopback = true)
                     check("tls: missing IP SAN rejected", !badSan.first && (badSan.second == "san" || badSan.second.startsWith("tls:")), badSan.toString())
                 }
             } else {
                 println("skip tls fixture: cannot bind local ports")
             }
             check("tls: public ip rejected", BridgeDiscovery.verifyHealthOnce("8.8.8.8", caPem, pin, 17891, 100).second == "not_rfc1918")
+            check("tls: loopback rejected unless allowLoopback=true", BridgeDiscovery.verifyHealthOnce("127.0.0.1", caPem, pin, shared, 100).second == "not_rfc1918")
         } finally {
             for (s in servers) try { s.close() } catch (e: Throwable) {}
         }

@@ -35,10 +35,6 @@ object BridgeDiscovery {
         return p[0] == 10 || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168)
     }
 
-    /** 只允许 RFC1918 私网地址；回环仅限显式测试开关（真实设备无此开关）。 */
-    fun isAllowedVerifyIp(ip: String?): Boolean =
-        isRfc1918(ip) || (System.getProperty("XIAOYI_TEST_ALLOW_LOOPBACK") == "1" && ip == "127.0.0.1")
-
     fun sortIps(ips: List<String?>): List<String> =
         ips.filter { isRfc1918(it) }.map { it!! }.distinct().sortedWith(OCTETS)
 
@@ -124,10 +120,10 @@ object BridgeDiscovery {
     /**
      * 单次受控 HTTPS 请求：用内置 CA 建 HttpsURLConnection，同一次连接里读 serverCertificates 校验
      * SPKI pin、IP SAN、有效期，再读响应码和 JSON；绝不重连到未固定的 reader。
-     * 返回 (ok, reason)。
+     * 返回 (ok, reason)。生产只允许 RFC1918；allowLoopback 仅供 JVM 夹具测试显式传 true 时放行 127.0.0.1，默认 false。
      */
-    fun verifyHealthOnce(ip: String, caPem: String, pin: String = SPKI_PIN, port: Int = BRIDGE_PORT, timeoutMs: Int = 2500): Pair<Boolean, String> {
-        if (!isAllowedVerifyIp(ip)) return Pair(false, "not_rfc1918")
+    fun verifyHealthOnce(ip: String, caPem: String, pin: String = SPKI_PIN, port: Int = BRIDGE_PORT, timeoutMs: Int = 2500, allowLoopback: Boolean = false): Pair<Boolean, String> {
+        if (!isRfc1918(ip) && !(allowLoopback && ip == "127.0.0.1")) return Pair(false, "not_rfc1918")
         var conn: HttpsURLConnection? = null
         try {
             conn = java.net.URL("https://$ip:$port/voice/health").openConnection() as HttpsURLConnection
