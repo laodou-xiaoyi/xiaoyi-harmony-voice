@@ -26,7 +26,7 @@ import { resolveOrcaSessionDb, snapshotOrcaSessions, watchOrcaReply } from "./or
 import { cleanReplyForDisplay } from "./reply_format.js"
 export const name = "xiaoyi-voice-bridge"
 export const inject = ["sessionController"]
-const BRIDGE_VERSION = "0.5.9"
+const BRIDGE_VERSION = "0.6.0"
 const MAX_BODY = 64 * 1024
 const MAX_PHOTO_BODY = 16 * 1024 * 1024
 const MAX_FILE_BODY = 64 * 1024 * 1024
@@ -36,6 +36,13 @@ const DICT_REPLY_TIMEOUT_MINUTES = Math.round(DICT_REPLY_TIMEOUT_MS / 60000)
 const DOUBAO_ATTACH_VERIFY_MS = 8000
 const HTTP_DEDUPE_TTL_MS = 120000
 const ATTACHMENT_TTL_MS = 24 * 60 * 60 * 1000
+
+// 手机本地听写（离线模型）常把"小逸"写成同音的"小艺"。接收入口统一纠正：
+// 只把"小艺"替换为"小逸"，其余文字原样保留。
+function correctXiaoyiName(text) {
+  if (typeof text !== "string" || !text.includes("小艺")) return text
+  return text.split("小艺").join("小逸")
+}
 
 // DSH keeps the currently viewed conversation in the renderer's localStorage.
 // Chromium shares that value through a LevelDB store; read a private snapshot
@@ -1130,7 +1137,7 @@ export function apply(ctx, config) {
           const payload = await readJsonObject(req, res)
           if (!payload) return
           const sessionId = payload && typeof payload.sessionId === "string" ? payload.sessionId : ""
-          const text = payload && typeof payload.text === "string" ? payload.text : ""
+          const text = payload && typeof payload.text === "string" ? correctXiaoyiName(payload.text) : ""
           if (!liveDictation || liveDictation.sessionId !== sessionId) {
             sendJson(res, 409, { ok: false, state: "error", code: "SYNC_NOT_STARTED", error: "实时同步已失效，请重新点开始说话。" })
             return
@@ -1166,7 +1173,7 @@ export function apply(ctx, config) {
         if (req.method === "POST" && url.pathname === "/voice/text") {
           const payload = await readJsonObject(req, res)
           if (!payload) return
-          const text = typeof payload.text === "string" ? payload.text.trim() : ""
+          const text = correctXiaoyiName(typeof payload.text === "string" ? payload.text.trim() : "")
           if (!text) { sendJson(res, 400, { state: "error", error: "text 不能为空" }); return }
           const requestId = (typeof payload.requestId === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(payload.requestId)) ? payload.requestId : crypto.randomUUID()
           const dedupeKey = "text:" + requestId
@@ -1222,6 +1229,7 @@ export function apply(ctx, config) {
         if (req.method === "POST" && url.pathname === "/voice/dictate") {
           const payload = await readJsonObject(req, res)
           if (!payload) return
+          if (typeof payload.text === "string") payload.text = correctXiaoyiName(payload.text)
           // 先看后发：发送前先解析前台目标；需要基线的策略（qoder/baseline-diff）先取基线。
           let targetProfile = null
           let baseline = null
