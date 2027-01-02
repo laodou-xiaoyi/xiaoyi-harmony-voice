@@ -40,6 +40,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.k2fsa.sherpa.onnx.bridge.BridgeDiscovery
+import com.k2fsa.sherpa.onnx.bridge.BridgeUdp
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,18 +50,13 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.cert.CertificateFactory
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManagerFactory
 
 class VoiceActivity : Activity() {
     companion object {
@@ -71,9 +68,7 @@ class VoiceActivity : Activity() {
         private const val MAX_FILE_BYTES = 60L * 1024L * 1024L
         private const val DEFAULT_BRIDGE = "https://192.168.1.45:17891"
         private const val LEGACY_BRIDGE = "https://192.168.31.64:17891"
-        private const val BRIDGE_SPKI_PIN = "m9xTsOa846pcq3PsWNhvjjlu2a8Ow5XWWPo+T4IMAEY="
         private val BRIDGE_CANDIDATES = listOf(DEFAULT_BRIDGE, LEGACY_BRIDGE)
-        private val BRIDGE_HOSTS = setOf("192.168.1.45", "192.168.31.64")
         private const val REPLY_TIMEOUT_MS = 430000L
         private const val DEFAULT_PHOTO_PROMPT = "请看这张图片，简短回答。"
         private const val DEFAULT_FILE_PROMPT = "请看这个文件，简短回答。"
@@ -125,6 +120,15 @@ class VoiceActivity : Activity() {
     @Volatile private var bridgeBase = DEFAULT_BRIDGE
     private var bridgeToken = ""
     private val bridgeSslFactory: SSLSocketFactory by lazy { createBridgeSslFactory() }
+    private val bridgeCaPem: String by lazy { resources.openRawResource(R.raw.xiaoyi_bridge_ca).use { it.readBytes().toString(Charsets.UTF_8) } }
+    @Volatile private var bridgeManualUrl: String? = null
+    @Volatile private var failStreak = 0
+    @Volatile private var lastProbeMs = 0L
+    private val discoverLock = Any()
+    private val discovering = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var discoveryThread: Thread? = null
+    @Volatile private var discoveryStop = false
+    @Volatile private var lastDiscoveredAt = 0L
     private var dictationMode = false
     private var dictationVad: Vad? = null
     private val dictationQueue = LinkedBlockingQueue<FloatArray>()
@@ -287,6 +291,8 @@ class VoiceActivity : Activity() {
     }
 
     override fun onDestroy() {
+        discoveryStop = true
+        try { synchronized(discoverLock) { discoveryThread?.interrupt() }; synchronized(discoverLock) { discoveryThread = null } } catch (e: Throwable) {}
         liveProbeGen += 1
         try { endLiveSyncSession(true) } catch (e: Throwable) {}
         activityExiting = true
@@ -335,7 +341,11 @@ class VoiceActivity : Activity() {
             val lines = f.readText().lines().map { it.trim() }.filter { it.isNotEmpty() }
             if (lines.isNotEmpty()) {
                 val candidate = lines[0].trimEnd('/')
-                if (isAllowedBridgeUrl(candidate)) bridgeBase = candidate
+                if (isAllowedBridgeUrl(candidate)) {
+                    bridgeBase = candidate
+                    // 手动填写的地址（非局域网 pin 地址）必须保持，不被自动发现覆盖
+                    if (!isPinnedBridgeUrl(candidate)) bridgeManualUrl = candidate
+                }
             }
             if (lines.size >= 2) bridgeToken = lines[1]
             Log.i(TAG, "bridge config loaded: " + bridgeBase)
@@ -349,63 +359,96 @@ class VoiceActivity : Activity() {
         return Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/|$)").containsMatchIn(url)
     }
 
+    /** 只对“局域网 IPv4 + 端口 17891 + https”使用内置根证书与 SPKI 固定；手动任意 HTTPS 保持原规则。 */
+    private fun isPinnedBridgeUrl(url: String): Boolean {
+        return try {
+            val u = URL(url)
+            u.protocol == "https" && u.port == BridgeDiscovery.BRIDGE_PORT && BridgeDiscovery.isRfc1918(u.host) && u.path.isNullOrEmpty()
+        } catch (_: Throwable) { false }
+    }
+
+    private fun pinnedIp(url: String): String? = try {
+        val u = URL(url)
+        if (isPinnedBridgeUrl(url)) u.host else null
+    } catch (_: Throwable) { null }
+
     private fun openBridgeConnection(url: String): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
-        if (conn is HttpsURLConnection && conn.url.host in BRIDGE_HOSTS) conn.sslSocketFactory = bridgeSslFactory
+        if (conn is HttpsURLConnection) {
+            conn.connectTimeout = 6000
+            conn.readTimeout = 15000
+            if (isPinnedBridgeUrl(url)) conn.sslSocketFactory = bridgeSslFactory
+        }
         return conn
     }
 
-    private fun createBridgeSslFactory(): SSLSocketFactory {
-        val cf = CertificateFactory.getInstance("X.509")
-        val cert = resources.openRawResource(R.raw.xiaoyi_bridge_ca).use { cf.generateCertificate(it) }
-        val ks = KeyStore.getInstance(KeyStore.getDefaultType())
-        ks.load(null, null)
-        ks.setCertificateEntry("xiaoyi-bridge", cert)
-        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        tmf.init(ks)
-        val ctx = SSLContext.getInstance("TLS")
-        ctx.init(null, tmf.trustManagers, null)
-        return ctx.socketFactory
-    }
+    private fun createBridgeSslFactory(): SSLSocketFactory = BridgeDiscovery.pinnedSslFactory(bridgeCaPem)
 
     private fun verifyBridgePin(conn: HttpURLConnection) {
-        if (conn !is HttpsURLConnection || conn.url.host !in BRIDGE_HOSTS) return
+        if (conn !is HttpsURLConnection) return
+        val ip = pinnedIp(conn.url.toString()) ?: return
         val cert = conn.serverCertificates.firstOrNull() ?: throw SSLPeerUnverifiedException("missing bridge certificate")
-        val actual = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded), Base64.NO_WRAP)
-        if (actual != BRIDGE_SPKI_PIN) throw SSLPeerUnverifiedException("bridge certificate pin mismatch")
+        val c = cert as? java.security.cert.X509Certificate ?: throw SSLPeerUnverifiedException("not x509")
+        if (BridgeDiscovery.spkiSha256(c) != BridgeDiscovery.SPKI_PIN) throw SSLPeerUnverifiedException("bridge certificate pin mismatch")
+        if (!BridgeDiscovery.certCoversIp(c, ip)) throw SSLPeerUnverifiedException("bridge certificate SAN mismatch")
+        try { c.checkValidity() } catch (e: Throwable) { throw SSLPeerUnverifiedException("bridge certificate expired") }
     }
 
-    private fun isPinnedBridgeUrl(url: String): Boolean {
-        return try { URL(url).host in BRIDGE_HOSTS } catch (_: Throwable) { false }
+    /** 连续失败 2 次后，后台线程做约 2 秒 UDP 发现；同一次 HTTPS 连接里完成 CA/SAN/SPKI/health 校验。 */
+    private fun onBridgeFailure(requestId: String? = null) {
+        val n = ++failStreak
+        val manual = bridgeManualUrl
+        if ((manual != null && BridgeDiscovery.isRfc1918(manual)) || n < 2 || activityExiting || discoveryStop || !discovering.compareAndSet(false, true)) return
+        if (System.currentTimeMillis() - lastDiscoveredAt < 5000L) { discovering.set(false); return }
+        val t = Thread({
+            try {
+                val rid = BridgeDiscovery.randomRequestId()
+                val parsed = BridgeUdp.discover(rid, BridgeDiscovery.DISCOVERY_PORT, BridgeDiscovery.DISCOVERY_TIMEOUT_MS, { activityExiting || discoveryStop || Thread.currentThread().isInterrupted })
+                val packets = ArrayList<String>()
+                for (p in parsed) packets.add(p.raw)
+                if (packets.isEmpty() || activityExiting || discoveryStop) return@Thread
+                val ctl = BridgeDiscovery.Controller(store = BridgeDiscovery.FileStore(File(filesDir, "xiaoyi-bridge-state.json")), discover = { packets }, verify = { ip -> BridgeDiscovery.verifyHealthOnce(ip, bridgeCaPem, BridgeDiscovery.SPKI_PIN, BridgeDiscovery.BRIDGE_PORT, 2500).first }, consecutiveFailures = 1)
+                val res = ctl.onHealthResult(false, rid)
+                if (!res.switched || bridgeManualUrl != null || activityExiting || discoveryStop) return@Thread
+                bridgeBase = "https://" + res.nextIp + ":" + BridgeDiscovery.BRIDGE_PORT
+                lastDiscoveredAt = System.currentTimeMillis()
+                failStreak = 0
+                Log.i(TAG, "bridge auto switched to " + bridgeBase)
+            } catch (_: Throwable) {
+            } finally {
+                discovering.set(false)
+            }
+        }, "xiaoyi-bridge-discover")
+        t.isDaemon = true
+        synchronized(discoverLock) { discoveryThread = t }
+        try { t.start() } catch (e: Throwable) { discovering.set(false) }
     }
 
+    /** 应用回到前台时只对当前固定地址做一次轻量健康探测，不广播、不切换手动地址。 */
     private fun probeBridgeAsync() {
         val current = bridgeBase
-        if (!isPinnedBridgeUrl(current)) return
+        if (!isPinnedBridgeUrl(current) || activityExiting) return
+        val now = System.currentTimeMillis()
+        if (now - lastProbeMs < 8000L) return
+        lastProbeMs = now
         Thread({
-            val seen = HashSet<String>()
-            for (raw in listOf(current) + BRIDGE_CANDIDATES) {
-                val url = raw.trimEnd('/')
-                if (!seen.add(url)) continue
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = openBridgeConnection(url + "/voice/health")
-                    conn.connectTimeout = 1500
-                    conn.readTimeout = 1500
-                    conn.requestMethod = "GET"
-                    if (conn.responseCode == 200) {
-                        verifyBridgePin(conn)
-                        if (bridgeBase != url) {
-                            bridgeBase = url
-                            Log.i(TAG, "bridge selected: " + bridgeBase)
-                        }
-                        return@Thread
+            try {
+                val ip = pinnedIp(current) ?: return@Thread
+                val (ok, why) = BridgeDiscovery.verifyHealthOnce(ip, bridgeCaPem, BridgeDiscovery.SPKI_PIN, BridgeDiscovery.BRIDGE_PORT, 1200)
+                if (ok) {
+                    failStreak = 0
+                    if (!activityExiting && bridgeManualUrl == null) {
+                        try {
+                            val f = File(filesDir, "xiaoyi-bridge-state.json")
+                            val s0 = BridgeDiscovery.FileStore(f).read()
+                            BridgeDiscovery.FileStore(f).write(s0.copy(savedIp = ip, lastVerifiedIp = ip, consecutiveFailures = 0))
+                        } catch (_: Throwable) {}
                     }
-                } catch (_: Throwable) {
-                } finally {
-                    try { conn?.disconnect() } catch (_: Throwable) {}
+                } else {
+                    Log.w(TAG, "bridge health probe failed: " + why)
+                    onBridgeFailure()
                 }
-            }
+            } catch (_: Throwable) {}
         }, "xiaoyi-bridge-probe").start()
     }
 
@@ -1339,6 +1382,9 @@ class VoiceActivity : Activity() {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val raw = try { stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "" } catch (e: Throwable) { "" }
             return DictationReply(code, raw)
+        } catch (e: Throwable) {
+            onBridgeFailure()
+            throw e
         } finally { conn.disconnect() }
     }
 
@@ -1448,9 +1494,12 @@ class VoiceActivity : Activity() {
         Thread {
             val reply: DictationReply? = try {
                 val payload = JSONObject().put("text", text).put("requestId", rid).put("autoSubmit", true).toString()
-                httpPostDictation(bridgeBase + "/voice/dictate", payload)
+                val r = httpPostDictation(bridgeBase + "/voice/dictate", payload)
+                failStreak = 0
+                r
             } catch (e: Throwable) {
                 Log.w(TAG, "dictate send failed " + e.javaClass.simpleName)
+                onBridgeFailure(rid)
                 null
             }
             if (reply == null) {
@@ -1563,7 +1612,7 @@ class VoiceActivity : Activity() {
                     try {
                         val enc = URLEncoder.encode(requestId, "UTF-8")
                         val url = bridgeBase + "/voice/dictate/reply?requestId=" + enc
-                        val raw = httpGet(url)
+                        val raw = try { httpGet(url) } catch (e: Throwable) { onBridgeFailure(); throw e }
                         if (raw != null) {
                             val obj = JSONObject(raw)
                             val st = obj.optString("state")
@@ -1639,6 +1688,7 @@ class VoiceActivity : Activity() {
                         }
                     } catch (e: Throwable) {
                         Log.w(TAG, "dictate reply poll failed, still waiting: " + (e.message ?: e.javaClass.simpleName))
+                        onBridgeFailure()
                     }
                     Thread.sleep(350)
                 }
@@ -1734,7 +1784,11 @@ class VoiceActivity : Activity() {
                 Log.w(TAG, "POST image -> " + code)
                 return errBody.ifBlank { null }
             }
+            failStreak = 0
             return conn.inputStream.use { it.bufferedReader().readText() }
+        } catch (e: Throwable) {
+            onBridgeFailure()
+            throw e
         } finally { conn.disconnect() }
     }
 
@@ -3049,7 +3103,11 @@ class VoiceActivity : Activity() {
             val code = conn.responseCode
             verifyBridgePin(conn)
             if (code !in 200..299) return null
+            failStreak = 0
             return conn.inputStream.use { it.bufferedReader().readText() }
+        } catch (e: Throwable) {
+            onBridgeFailure()
+            throw e
         } finally {
             conn.disconnect()
         }

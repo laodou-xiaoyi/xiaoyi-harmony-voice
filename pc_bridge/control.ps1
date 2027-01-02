@@ -27,7 +27,6 @@ function Stop-Processes([string]$name, [string]$pattern) {
   }
   foreach ($proc in $procs) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
 }
-
 function Stop-FromPidFile([string]$pidFile, [string]$pattern) {
   if (Test-Path -LiteralPath $pidFile) {
     $pidText = (Get-Content -LiteralPath $pidFile | Select-Object -First 1)
@@ -155,6 +154,7 @@ if ($Action -eq "stop") {
   Stop-AudioBridge
   Stop-Watchdog
   Stop-VoiceBridge
+  Stop-Processes "powershell.exe" "*address_notice.ps1*"
   Write-Output "All PC bridges stopped."
   exit 0
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { listActiveInterfaces, listActiveAddresses, isRfc1918, sortIps } from "./addresses.mjs"
 import { findOpenssl, loadActiveLeaf, issueLeaf, activateLeaf, rollbackLeaf, applySecureContext, shouldRenew, writeAtomic, certInfo } from "./certificates.mjs"
 import { startDiscovery } from "./discovery.mjs"
+import { evaluateNotice } from "../../pc_bridge/notify/notice.mjs"
 const BASE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const TLS_DIR = path.join(BASE, "tls"), STATE_FILE = path.join(BASE, "runtime", "network-state.json")
 const ROOT_CERT = path.join(TLS_DIR, "bridge-cert.pem"), ROOT_KEY = path.join(TLS_DIR, "bridge-key.pem"), POLL_MS = 10000
@@ -67,6 +68,7 @@ export async function startBridgeNetwork(config = {}, deps = {}) {
         state.updatedAt = new Date(now()).toISOString()
         if (active.ok) state.certificate = metaOf(active.info)
         saveState(state, stateFile)
+        if (!deps.state) { try { evaluateNotice(state) } catch {} }
       }
       advertisedIps = computeAdvertised()
       return { changed, addresses, certChanged: !!issued && active.ok }

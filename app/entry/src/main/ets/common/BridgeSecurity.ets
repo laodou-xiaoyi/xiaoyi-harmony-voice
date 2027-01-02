@@ -1,7 +1,20 @@
 // 默认通过 Wi-Fi 局域网 HTTPS 连接电脑端独立语音桥；USB 音响另走 USB 音频桥。
 export const DEFAULT_BRIDGE: string = 'https://192.168.1.45:17891';
 export const BRIDGE_CANDIDATES: string[] = ['https://192.168.1.45:17891', 'https://192.168.31.64:17891'];
-export function isPinnedBridgeUrl(url: string): boolean { return BRIDGE_CANDIDATES.some(v => url.indexOf(v) === 0); }
+export const BRIDGE_PORT: number = 17891;
+const PRIVATE_IP: RegExp = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+export function isPrivateLanIp(ip: string): boolean {
+  const m = PRIVATE_IP.exec(ip);
+  if (!m) return false;
+  const a = Number(m[1]); const b = Number(m[2]); const c = Number(m[3]); const d = Number(m[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+export function isPinnedBridgeUrl(url: string): boolean {
+  if (BRIDGE_CANDIDATES.some(v => url.indexOf(v) === 0)) return true;
+  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}):17891$/.exec(url);
+  return !!m && isPrivateLanIp(m[1]);
+}
 // 生产桥当前自签证书的 SPKI SHA-256，证书更新时必须同步更新。
 export const DEFAULT_BRIDGE_PUBLIC_KEY_PIN: string = 'm9xTsOa846pcq3PsWNhvjjlu2a8Ow5XWWPo+T4IMAEY=';
 export const DEFAULT_BRIDGE_CA_PEM: string =
