@@ -129,39 +129,46 @@ test("13-15 failure isolation, setSecureContext smooth rotation and rollback kee
   assert.equal(activated.ok, true)
   const metaPath = path.join(dir, "active-leaf.json")
   const server = https.createServer({ cert: activated.chain, key: keyPem }, (req, res) => res.end(JSON.stringify({ ok: true })))
-  await new Promise((r) => server.listen(0, "127.0.0.1", r))
-  const port = server.address().port
-  const getWithSni = (hostname) => new Promise((resolve, reject) => {
-    const req = https.get({ host: "127.0.0.1", port, path: "/voice/health", ca: rootPem, agent: false, servername: hostname }, (res) => {
-      let body = ""; res.on("data", (c) => { body += c }); res.on("end", () => resolve({ status: res.statusCode, body }))
-    })
-    req.on("error", reject)
-  })
-  // 旧连接（keep-alive）在轮换前建立，轮换后仍应完成请求。
   const agent = new https.Agent({ ca: rootPem, keepAlive: true })
-  const oldReq = () => new Promise((resolve, reject) => {
-    https.get({ host: "127.0.0.1", port, path: "/voice/health", agent }, (res) => { let b = ""; res.on("data", (c) => { b += c }); res.on("end", () => resolve(b)) }).on("error", reject)
-  })
-  assert.equal(JSON.parse(await oldReq()).ok, true)
-  assert.equal(issueLeaf({ openssl: "", rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, pin: fixture.pin }).ok, false, "OpenSSL 缺失禁用签发")
-  assert.equal(issueLeaf({ openssl: "C:/nonexistent/openssl.exe", rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, pin: fixture.pin }).ok, false, "OpenSSL 失败禁用签发")
-  assert.equal(activateLeaf(dir, fixture.crt, fixture.key, { ...next, chain: "-----BEGIN CERTIFICATE-----\nbroken\n-----END CERTIFICATE-----\n" }, activated.meta).ok, false, "半截输出不切换")
-  assert.equal(fs.readFileSync(metaPath, "utf8"), JSON.stringify(activated.meta, null, 2) + "\n")
+  try {
+    await new Promise((r) => server.listen(0, "127.0.0.1", r))
+    const port = server.address().port
+    const checkSan = (requiredIp) => (host, cert) => {
+      const sans = (cert.subjectaltname || "").match(/(?:IP Address:|IP:)([0-9.]+)/g)?.map((s) => s.replace(/^IP(?: Address)?:/, "")) || []
+      return sans.includes(requiredIp) ? undefined : new Error("missing SAN " + requiredIp)
+    }
+    const getWithRequiredIp = (requiredIp) => new Promise((resolve, reject) => {
+      const req = https.get({ host: "127.0.0.1", port, path: "/voice/health", ca: rootPem, agent: false, checkServerIdentity: checkSan(requiredIp) }, (res) => {
+        let body = ""; res.on("data", (c) => { body += c }); res.on("end", () => resolve({ status: res.statusCode, body }))
+      })
+      req.on("error", reject)
+    })
+    // 旧连接（keep-alive）在轮换前建立，轮换后仍应完成请求。
+    const oldReq = () => new Promise((resolve, reject) => {
+      https.get({ host: "127.0.0.1", port, path: "/voice/health", agent, checkServerIdentity: checkSan("192.168.1.45") }, (res) => { let b = ""; res.on("data", (c) => { b += c }); res.on("end", () => resolve(b)) }).on("error", reject)
+    })
+    assert.equal(JSON.parse(await oldReq()).ok, true)
+    assert.equal(issueLeaf({ openssl: "", rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, pin: fixture.pin }).ok, false, "OpenSSL 缺失禁用签发")
+    assert.equal(issueLeaf({ openssl: "C:/nonexistent/openssl.exe", rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, pin: fixture.pin }).ok, false, "OpenSSL 失败禁用签发")
+    assert.equal(activateLeaf(dir, fixture.crt, fixture.key, { ...next, chain: "-----BEGIN CERTIFICATE-----\nbroken\n-----END CERTIFICATE-----\n" }, activated.meta).ok, false, "半截输出不切换")
+    assert.equal(fs.readFileSync(metaPath, "utf8"), JSON.stringify(activated.meta, null, 2) + "\n")
 
-  const switched = activateLeaf(dir, fixture.crt, fixture.key, next, activated.meta, fixture.pin)
-  assert.equal(switched.ok, true, switched.reason)
-  assert.equal(applySecureContext(server, switched.chain, keyPem), true)
-  assert.equal(JSON.parse(await oldReq()).ok, true, "旧连接仍能完成")
-  const fresh = await getWithSni("192.168.1.82")
-  assert.equal(fresh.status, 200, "新 TLS 握手看到新 SAN")
-  assert.equal(loadActiveLeaf(dir, fixture.crt, fixture.key, ["192.168.1.82"], fixture.pin).ok, true)
-  const rollback = rollbackLeaf(dir, fixture.crt, fixture.key, fixture.pin)
-  assert.equal(rollback.ok, true)
-  assert.equal(applySecureContext(server, rollback.chain, keyPem), true)
-  assert.equal(validateLeaf(rollback.chain, rootPem, keyPem, ["192.168.1.45"], fixture.pin).ok, true)
-  agent.destroy()
-  server.closeAllConnections()
-  await new Promise((r) => server.close(r))
+    const switched = activateLeaf(dir, fixture.crt, fixture.key, next, activated.meta, fixture.pin)
+    assert.equal(switched.ok, true, switched.reason)
+    assert.equal(applySecureContext(server, switched.chain, keyPem), true)
+    assert.equal(JSON.parse(await oldReq()).ok, true, "旧连接仍能完成")
+    const fresh = await getWithRequiredIp("192.168.1.82")
+    assert.equal(fresh.status, 200, "新 TLS 握手看到新 SAN")
+    assert.equal(loadActiveLeaf(dir, fixture.crt, fixture.key, ["192.168.1.82"], fixture.pin).ok, true)
+    const rollback = rollbackLeaf(dir, fixture.crt, fixture.key, fixture.pin)
+    assert.equal(rollback.ok, true)
+    assert.equal(applySecureContext(server, rollback.chain, keyPem), true)
+    assert.equal(validateLeaf(rollback.chain, rootPem, keyPem, ["192.168.1.45"], fixture.pin).ok, true)
+  } finally {
+    agent.destroy()
+    try { server.closeAllConnections() } catch {}
+    await new Promise((r) => server.close(() => r()))
+  }
   assert.equal(sha(REAL_ROOT), "08c5ae1821183fe7cd1a43db4ad991d64cd39f15a11fa0163f798b855d9d8a40")
   assert.equal(sha(REAL_KEY), "4061748c29f95b70863948de95d803855181bec0f8e0883e28b0c638dada51b8")
 })
