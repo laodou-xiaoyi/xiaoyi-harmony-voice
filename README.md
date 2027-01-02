@@ -5,6 +5,8 @@
 
 把安卓/鸿蒙手机变成电脑的“AI 语音入口 + 外接麦克风/扬声器”的开源实验项目。
 
+> 接手开发、排查故障、构建打包和最终归档，先读 [项目接手与故障调试总手册](HANDOVER.md)。
+
 ## 宣传短片与公开主页
 
 - 84 秒竖屏短片 V2：[xiaoyi-voice-promo-v2.mp4](docs/promo/xiaoyi-voice-promo-v2.mp4)
