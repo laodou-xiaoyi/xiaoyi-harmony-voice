@@ -7,7 +7,6 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -79,8 +78,26 @@ object BridgeDiscovery {
         return out.toList()
     }
 
+    /** 纯 Kotlin RFC 4648 标准 Base64（带 = 填充）；android.util.Base64 是 API 26 而 minSdk 24，不能用。 */
+    fun base64Encode(data: ByteArray): String {
+        val table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val sb = StringBuilder((data.size + 2) / 3 * 4)
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xff
+            val b1 = if (i + 1 < data.size) data[i + 1].toInt() and 0xff else 0
+            val b2 = if (i + 2 < data.size) data[i + 2].toInt() and 0xff else 0
+            sb.append(table[b0 ushr 2])
+            sb.append(table[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            sb.append(if (i + 1 < data.size) table[((b1 and 0x0f) shl 2) or (b2 ushr 6)] else '=')
+            sb.append(if (i + 2 < data.size) table[b2 and 0x3f] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
     fun spkiSha256(cert: X509Certificate): String =
-        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded))
+        base64Encode(MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded))
 
     fun certCoversIp(cert: X509Certificate, ip: String): Boolean {
         val sans = cert.subjectAlternativeNames ?: return false
@@ -135,6 +152,13 @@ object BridgeDiscovery {
         } finally {
             try { conn?.disconnect() } catch (e: Throwable) {}
         }
+    }
+
+    /** 启动恢复：state.manualIp 有效则用之；否则 lastVerifiedIp 是 RFC1918 才恢复；都没有返回空串（调用方保持默认 .45）。 */
+    fun startupAutoUrl(st: State): String {
+        if (isRfc1918(st.manualIp)) return "https://" + st.manualIp + ":" + BRIDGE_PORT
+        if (isRfc1918(st.lastVerifiedIp)) return "https://" + st.lastVerifiedIp + ":" + BRIDGE_PORT
+        return ""
     }
 
     /** 自动发现状态机：手动地址优先，连续失败后才发现，自动切换不重发在途 requestId。 */

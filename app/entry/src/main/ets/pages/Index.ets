@@ -152,13 +152,17 @@ struct Index {
           p.putSync('bridgeUrl', u); }
         p.putSync('wifiBridgeMigrated', true);
         p.flush().then(() => {}).catch((e: BusinessError) => {}); }
-      if (u && this.isAllowedBridgeUrl(u)) {
-        this.bridge = u; }
-      if (isPinnedBridgeUrl(this.bridge)) {
-        this.bridgeFailures = (p.getSync('bridgeFailures', 0) as number) || 0;
-        let saved = (p.getSync('lastVerifiedIp', '') as string) || '';
-        if (saved && isPrivateLanIp(saved)) this.bridge = 'https://' + saved + ':' + BRIDGE_PORT;
-      } else if (u) { this.bridgeManual = u; }
+      // 手动地址优先：独立 bridgeManualUrl 字段；旧版无该字段时把已有 bridgeUrl 视为手动地址（迁移，不被自动覆盖）；均无才用 lastVerifiedIp（最后验证成功的自动地址）。
+      let mu = (p.getSync('bridgeManualUrl', '__none__') as string);
+      if (mu === '__none__') { mu = u || ''; p.putSync('bridgeManualUrl', mu); p.flush().then(() => {}).catch((e: BusinessError) => {}); }
+      if (mu && this.isAllowedBridgeUrl(mu)) { this.bridgeManual = mu; this.bridge = mu; }
+      else {
+        this.bridgeManual = '';
+        if (u && this.isAllowedBridgeUrl(u)) { this.bridge = u; }
+        if (isPinnedBridgeUrl(this.bridge)) {
+          this.bridgeFailures = (p.getSync('bridgeFailures', 0) as number) || 0;
+          let saved = (p.getSync('lastVerifiedIp', '') as string) || '';
+          if (saved && isPrivateLanIp(saved)) { this.bridge = 'https://' + saved + ':' + BRIDGE_PORT; } } }
       if (t) { this.token = t; }
     } catch (e) {} }
   private saveBridgeSettings(): void {
@@ -168,10 +172,10 @@ struct Index {
     if (!this.isAllowedBridgeUrl(url)) { this.status = '局域网桥必须使用 https://（仅本机回环可临时用 http://）。'; return; }
     if (!tok) { this.status = '口令不能为空。'; return; }
     this.bridge = url; this.token = tok; this.bridgeFailures = 0;
-    this.bridgeManual = isPinnedBridgeUrl(url) ? '' : url;
+    this.bridgeManual = url;
     try {
       let p = this.pref();
-      p.putSync('bridgeUrl', url); p.putSync('bridgeToken', tok); p.putSync('bridgeFailures', 0);
+      p.putSync('bridgeUrl', url); p.putSync('bridgeManualUrl', url); p.putSync('bridgeToken', tok); p.putSync('bridgeFailures', 0);
       if (isPinnedBridgeUrl(url)) p.putSync('lastVerifiedIp', bridgeIpOf(url));
       p.flush().then(() => {}).catch((e: BusinessError) => {});
       this.status = '桥设置已保存：' + url; this.showSettings = false;
@@ -952,7 +956,7 @@ struct Index {
   private saveBridgeState(ip: string): void {
     try {
       let p = this.pref();
-      p.putSync('bridgeUrl', 'https://' + ip + ':17891'); p.putSync('lastVerifiedIp', ip); p.putSync('bridgeFailures', 0);
+      p.putSync('lastVerifiedIp', ip);
       p.flush().then(() => {}).catch((e: BusinessError) => {});
     } catch (e) {} }
   private async probeBridge(): Promise<void> {
@@ -965,25 +969,21 @@ struct Index {
     this.onBridgeFailure(); }
   private async onBridgeFailure(): Promise<void> {
     this.bridgeFailures++;
-    if (this.bridgeFailures < 2 || this.pageDisposed || this.bridgeCancelled || this.bridgeBusy || !isPinnedBridgeUrl(this.bridge)) return;
+    if (this.bridgeManual !== '' || this.bridgeFailures < 2 || this.pageDisposed || this.bridgeCancelled || this.bridgeBusy || !isPinnedBridgeUrl(this.bridge)) return;
     this.bridgeBusy = true;
     try {
       this.bridgeNote = '正在局域网内查找电脑端语音桥…';
-      let discovered = await companionDiscover(companionRequestId(), {
-        cancelled: (): boolean => this.pageDisposed || this.bridgeCancelled,
-        socketOut: (s: socket.UDPSocket | undefined): void => { this.udpSocket = s; }
-      });
-      if (this.pageDisposed || this.bridgeCancelled) return;
-      let manual = isPinnedBridgeUrl(this.bridgeManual) ? bridgeIpOf(this.bridgeManual) : (this.bridgeManual ? '' : bridgeIpOf(this.bridge));
+      let discovered = await companionDiscover(companionRequestId(), { cancelled: (): boolean => this.pageDisposed || this.bridgeCancelled, socketOut: (s: socket.UDPSocket | undefined): void => { this.udpSocket = s; } });
+      if (this.pageDisposed || this.bridgeCancelled || this.bridgeManual !== '') return;
       let saved = ''; try { saved = (this.pref().getSync('lastVerifiedIp', '') as string) || ''; } catch (e) {}
-      let order: string[] = companionOrder(manual, saved, COMPANION_KNOWN_IPS, discovered);
+      let order: string[] = companionOrder('', saved, COMPANION_KNOWN_IPS, discovered);
       let next = '';
       for (let i = 0; i < order.length && !this.pageDisposed && !this.bridgeCancelled; i++) {
         if ((await verifyCompanionHealth(order[i], {})).ok) { next = order[i]; break; } }
       if (!next) { this.bridgeNote = '局域网内没找到可信任的电脑端语音桥'; return; }
       this.bridgeFailures = 0;
       this.bridgeNote = '已自动连接到 ' + next + ':' + BRIDGE_PORT;
-      if (!this.bridgeManual && this.bridge !== 'https://' + next + ':' + BRIDGE_PORT) { this.bridge = 'https://' + next + ':' + BRIDGE_PORT; this.saveBridgeState(next); }
+      if (this.bridgeManual === '' && this.bridge !== 'https://' + next + ':' + BRIDGE_PORT) { this.bridge = 'https://' + next + ':' + BRIDGE_PORT; this.saveBridgeState(next); }
     } catch (e) {
     } finally {
       this.bridgeBusy = false; } }

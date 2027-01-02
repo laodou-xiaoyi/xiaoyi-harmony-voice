@@ -47,6 +47,8 @@ object BridgeDiscoveryTest {
         testHealth()
         testController()
         testPersistence()
+        testStartupRestore()
+        testBase64()
         testRealTlsFixture()
         println("SUMMARY passed=$passed failed=$failed")
         if (failed > 0) kotlin.system.exitProcess(1)
@@ -121,6 +123,34 @@ object BridgeDiscoveryTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    /** 终审 2：无 bridge.txt 时从 xiaoyi-bridge-state.json 恢复最后验证成功的 .82；manualIp 有效时优先。 */
+    private fun testStartupRestore() {
+        val st = BridgeDiscovery.State(manualIp = "", savedIp = "192.168.1.82", lastVerifiedIp = "192.168.1.82")
+        check("startup: lastVerifiedIp .82 restored", BridgeDiscovery.startupAutoUrl(st) == "https://192.168.1.82:17891", BridgeDiscovery.startupAutoUrl(st))
+        val manual = BridgeDiscovery.State(manualIp = "192.168.1.45", lastVerifiedIp = "192.168.1.82")
+        check("startup: manualIp has priority", BridgeDiscovery.startupAutoUrl(manual) == "https://192.168.1.45:17891", BridgeDiscovery.startupAutoUrl(manual))
+        check("startup: no state -> empty (caller keeps default .45)", BridgeDiscovery.startupAutoUrl(BridgeDiscovery.State()) == "")
+        check("startup: public lastVerifiedIp ignored", BridgeDiscovery.startupAutoUrl(BridgeDiscovery.State(lastVerifiedIp = "8.8.8.8")) == "")
+        val dir = File(System.getProperty("java.io.tmpdir"), "xiaoyi-android-start-" + System.nanoTime())
+        dir.mkdirs()
+        try {
+            val sf = File(dir, "xiaoyi-bridge-state.json")
+            BridgeDiscovery.FileStore(sf).write(st)
+            check("startup: restored from file store", BridgeDiscovery.startupAutoUrl(BridgeDiscovery.FileStore(sf).read()) == "https://192.168.1.82:17891")
+        } finally { dir.deleteRecursively() }
+    }
+
+    /** 终审 3：纯 Kotlin RFC4648 Base64 与 JDK 标准编码一致（离线测试环境可用 JDK 编码器作对照）。 */
+    private fun testBase64() {
+        val enc = { s: String -> java.util.Base64.getEncoder().encodeToString(s.toByteArray(Charsets.UTF_8)) }
+        check("base64: empty", BridgeDiscovery.base64Encode(ByteArray(0)) == "")
+        check("base64: 1/2/3-byte padding", BridgeDiscovery.base64Encode("f".toByteArray()) == "Zg==" && BridgeDiscovery.base64Encode("fo".toByteArray()) == "Zm8=" && BridgeDiscovery.base64Encode("foo".toByteArray()) == "Zm9v")
+        check("base64: rfc4648 vectors", BridgeDiscovery.base64Encode("foobar".toByteArray()) == "Zm9vYmFy" && BridgeDiscovery.base64Encode("subjects?_d".toByteArray()) == enc("subjects?_d"))
+        val maybe = ByteArray(32) { (it * 37 + 11).toByte() }
+        check("base64: 32-byte digest matches JDK", BridgeDiscovery.base64Encode(maybe) == java.util.Base64.getEncoder().encodeToString(maybe))
+        check("base64: standard alphabet +", BridgeDiscovery.base64Encode(byteArrayOf(0xFB.toByte(), 0xFF.toByte(), 0xFE.toByte())) == "+//+")
     }
 
     /**

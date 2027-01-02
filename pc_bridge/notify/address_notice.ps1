@@ -2,6 +2,12 @@ param([Parameter(Mandatory = $true)][string]$PayloadFile)
 $ErrorActionPreference = "Stop"
 # 只读白名单提示载荷；不读取 token、私钥、桥配置或对话内容。
 $payload = Get-Content -LiteralPath $PayloadFile -Raw -Encoding UTF8 | ConvertFrom-Json
+# 回执：UI 脚本确实启动到这一步才写“已显示”回执，Node 收到后才保存已提示状态；失败则不写，下次可重试。
+try {
+  $receipt = $env:XIAOYI_NOTICE_RECEIPT
+  if (-not $receipt) { $receipt = Join-Path (Split-Path -Parent $PayloadFile) "notice-receipt.json" }
+  [System.IO.File]::WriteAllText($receipt, (Get-Date).ToString("o"), (New-Object System.Text.UTF8Encoding($false)))
+} catch { }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $title = [string]$payload.title

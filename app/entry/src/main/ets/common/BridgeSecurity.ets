@@ -2,14 +2,13 @@
 export const DEFAULT_BRIDGE: string = 'https://192.168.1.45:17891';
 export const BRIDGE_CANDIDATES: string[] = ['https://192.168.1.45:17891', 'https://192.168.31.64:17891'];
 export const BRIDGE_PORT: number = 17891;
-const PRIVATE_IP: RegExp = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const OCTET: RegExp = /^(0|[1-9]\d{0,2})$/;
 export function isPrivateLanIp(ip: string): boolean {
-  const m = PRIVATE_IP.exec(ip);
-  if (!m) return false;
-  const a = Number(m[1]); const b = Number(m[2]); const c = Number(m[3]); const d = Number(m[4]);
-  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
+  const p: string[] = ip.split('.');
+  if (p.length !== 4 || !p.every((s: string): boolean => OCTET.test(s))) return false;
+  const o: number[] = p.map((s: string): number => Number(s));
+  if (o[0] > 255 || o[1] > 255 || o[2] > 255 || o[3] > 255) return false;
+  return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168); }
 export function isPinnedBridgeUrl(url: string): boolean {
   if (BRIDGE_CANDIDATES.some(v => url.indexOf(v) === 0)) return true;
   const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}):17891$/.exec(url);

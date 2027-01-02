@@ -38,20 +38,35 @@ export function buildNoticePayload(state, notifiedKey = "") {
   }
 }
 
+// launcher 注入算已显示；默认 spawn 并立即注册 error 监听，仅 spawn 成功后记录 key，失败保留旧 key 下次重试，不阻塞桥。
 export function evaluateNotice(state, options = {}) {
   const file = options.notifiedFile || NOTIFIED_FILE
   const payload = buildNoticePayload(state, loadNotified(file))
   if (!payload) return { shown: false }
   const safePayload = { firstRun: payload.firstRun, title: payload.title, oldAddresses: payload.oldAddresses, newAddresses: payload.newAddresses }
-  if (options.launcher) options.launcher(safePayload)
-  else {
-    const payloadFile = path.join(path.dirname(file), "notice-payload.json")
+  if (options.launcher) {
+    options.launcher(safePayload)
+    saveNotified(payload.key, file)
+    return { shown: true, payload: safePayload }
+  }
+  const receipt = path.join(path.dirname(file), "notice-receipt.json")
+  const payloadFile = path.join(path.dirname(file), "notice-payload.json")
+  try {
     fs.mkdirSync(path.dirname(payloadFile), { recursive: true })
     fs.writeFileSync(payloadFile, JSON.stringify(safePayload, null, 2) + "\n", "utf8")
-    const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", UI_SCRIPT, "-PayloadFile", payloadFile], { detached: true, stdio: "ignore", windowsHide: true })
-    child.unref()
+  } catch { return { shown: false } }
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", UI_SCRIPT, "-PayloadFile", payloadFile]
+  const recordKey = () => { try { saveNotified(payload.key, file) } catch {} }
+  let child
+  try { child = spawn("powershell.exe", args, { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, XIAOYI_NOTICE_RECEIPT: receipt } }) } catch { return { shown: false } }
+  if (!child) return { shown: false }
+  let errored = false
+  if (typeof child.on === "function") {
+    child.on("error", () => { errored = true })
+    child.once("spawn", () => { if (!errored) recordKey() })
   }
-  saveNotified(payload.key, file)
+  if (typeof child.unref === "function") child.unref()
+  if (typeof child.pid === "number" && child.pid <= 0) return { shown: false }
   return { shown: true, payload: safePayload }
 }
 

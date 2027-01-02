@@ -337,18 +337,26 @@ class VoiceActivity : Activity() {
     private fun loadBridgeConfig() {
         try {
             val f = File(getExternalFilesDir(null), "bridge.txt")
-            if (!f.isFile) return
-            val lines = f.readText().lines().map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.isNotEmpty()) {
-                val candidate = lines[0].trimEnd('/')
-                if (isAllowedBridgeUrl(candidate)) {
-                    bridgeBase = candidate
-                    // 手动填写的地址（非局域网 pin 地址）必须保持，不被自动发现覆盖
-                    if (!isPinnedBridgeUrl(candidate)) bridgeManualUrl = candidate
+            var manualUrl: String? = null
+            if (f.isFile) {
+                val lines = f.readText().lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isNotEmpty()) {
+                    val candidate = lines[0].trimEnd('/')
+                    if (isAllowedBridgeUrl(candidate)) { // bridge.txt 是唯一手动入口：任何合法地址（含私网 pinned）都算手动，永不被自动发现覆盖
+                        bridgeBase = candidate; bridgeManualUrl = candidate; manualUrl = candidate
+                    }
                 }
+                if (lines.size >= 2) bridgeToken = lines[1]
             }
-            if (lines.size >= 2) bridgeToken = lines[1]
-            Log.i(TAG, "bridge config loaded: " + bridgeBase)
+            // 无手动文件：从自动状态恢复（manualIp 优先作为手动，其次最后验证成功的 RFC1918 地址；都没有则保持默认 .45）
+            if (manualUrl == null) {
+                val sf = File(filesDir, "xiaoyi-bridge-state.json")
+                val st = BridgeDiscovery.FileStore(sf).read()
+                val auto = BridgeDiscovery.startupAutoUrl(st)
+                if (auto.isNotEmpty()) bridgeBase = auto
+                if (BridgeDiscovery.isRfc1918(st.manualIp)) bridgeManualUrl = auto
+            }
+            Log.i(TAG, "bridge config loaded: " + bridgeBase + (if (manualUrl != null) " (manual)" else " (auto)"))
         } catch (e: Throwable) {
             Log.e(TAG, "bridge config load failed", e)
         }
@@ -398,7 +406,8 @@ class VoiceActivity : Activity() {
     private fun onBridgeFailure(requestId: String? = null) {
         val n = ++failStreak
         val manual = bridgeManualUrl
-        if ((manual != null && BridgeDiscovery.isRfc1918(manual)) || n < 2 || activityExiting || discoveryStop || !discovering.compareAndSet(false, true)) return
+        // 只要存在手动地址（bridge.txt 任意合法地址，含私网 pinned），失败也不发现、不改地址
+        if (manual != null || n < 2 || activityExiting || discoveryStop || !discovering.compareAndSet(false, true)) return
         if (System.currentTimeMillis() - lastDiscoveredAt < 5000L) { discovering.set(false); return }
         val t = Thread({
             try {
