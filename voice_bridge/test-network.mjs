@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import {
   DISCOVERY_PROTOCOL, SERVICE_ID, EXPECTED_SPKI_PIN, REQUEST_FIELDS,
-  isRfc1918, sortIps, listActiveAddresses, samePrivateSubnet, isLocalSource,
+  isRfc1918, sortIps, listActiveAddresses, listActiveInterfaces, samePrivateSubnet, isLocalSource,
 } from "./network/addresses.mjs"
 import {
   findOpenssl, certInfo, spkiSha256, validateLeaf, shouldRenew, issueLeaf,
@@ -259,4 +259,71 @@ test("22-25 end-to-end verification chain, real scan observation, module line bu
   const files = fs.readdirSync(path.join(HERE, "network")).filter((f) => f.endsWith(".mjs")).map((f) => path.join(HERE, "network", f))
   const lines = files.reduce((n, f) => n + fs.readFileSync(f, "utf8").split("\n").length - (fs.readFileSync(f, "utf8").endsWith("\n") ? 1 : 0), 0)
   assert.ok(lines <= manifest.max_network_module_lines, `network module lines ${lines} > ${manifest.max_network_module_lines}`)
+})
+
+test("blockers 1-5: backup without chainPath, no advertise before setSecureContext, fail-safe, real netmask, latest-first history", async () => {
+  const dir = tmp()
+  // 1) 连续激活：previous 为第一次链，meta 不含路径，rollback 成功
+  const fixture = makeFixtureRoot(dir)
+  const leaf1 = issueLeaf({ openssl: BIN, rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, addresses: ["192.168.1.45"], pin: fixture.pin })
+  const leaf2 = issueLeaf({ openssl: BIN, rootCertPath: fixture.crt, keyPath: fixture.key, tlsDir: dir, addresses: ["192.168.1.45", "192.168.1.82"], pin: fixture.pin })
+  const a1 = activateLeaf(dir, fixture.crt, fixture.key, leaf1, null, fixture.pin)
+  const a2 = activateLeaf(dir, fixture.crt, fixture.key, leaf2, a1.meta, fixture.pin)
+  assert.equal(a2.ok, true, a2.reason)
+  assert.equal(fs.readFileSync(path.join(dir, "bridge-leaf.previous.pem"), "utf8"), a1.chain)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "active-leaf.json"), "utf8")).chainPath, undefined)
+  assert.equal(rollbackLeaf(dir, fixture.crt, fixture.key, fixture.pin).chain, a1.chain)
+
+  // 2) setSecureContext 失败前不公布新 IP；恢复后可切换
+  const iso = tmp(), tlsDir = path.join(iso, "tls"), stateFile = path.join(iso, "runtime", "network-state.json")
+  fs.mkdirSync(tlsDir, { recursive: true })
+  const isoRoot = path.join(tlsDir, "bridge-cert.pem"), isoKey = path.join(tlsDir, "bridge-key.pem")
+  fs.copyFileSync(REAL_ROOT, isoRoot); fs.copyFileSync(REAL_KEY, isoKey)
+  const state = { schema: 1, updatedAt: "", currentAddresses: ["192.168.1.45"], lastSuccessfulAddresses: ["192.168.1.45"], certificate: null }
+  const cfg = { port: 17891, discoveryPort: 17912 }
+  const logs = []
+  let failContext = true
+  const fakeServer = { setSecureContext() { if (failContext) throw new Error("reload failed") }, on() {} }
+  const rt = await startBridgeNetwork(cfg, { state, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, openssl: BIN, enumerate: () => ["192.168.1.82"], enumerateIfaces: () => [{ address: "192.168.1.82", prefixLength: 24 }], logger: (e) => logs.push(e) })
+  const chainPath = path.join(tlsDir, "bridge-leaf-chain.pem")
+  const chainBefore = fs.readFileSync(chainPath, "utf8")
+  rt.attach(fakeServer)
+  rt.refresh()
+  assert.ok(logs.some((e) => e.event === "cert_reload_failed"), "记录 cert_reload_failed")
+  assert.deepEqual(rt.getAdvertisedAddresses(), [], "setSecureContext 失败不公布新 IP")
+  assert.equal(fs.readFileSync(chainPath, "utf8"), chainBefore, "失败不改写活动链")
+  failContext = false
+  rt.refresh()
+  assert.deepEqual(rt.getAdvertisedAddresses(), ["192.168.1.82"], "成功后公布新 IP")
+  rt.dispose()
+
+  // 3) 缺根/私钥与 prepare 异常：安全禁用，不杀语音桥，不改配置
+  const cfg2 = { port: 17891, tlsCert: "keep.pem", tlsKey: "keep.key" }
+  const r1 = await startBridgeNetwork(cfg2, { rootCert: path.join(iso, "missing.crt"), rootKey: path.join(iso, "missing.key"), logger: () => {} })
+  assert.equal(cfg2.tlsCert, "keep.pem")
+  assert.equal(r1.getAdvertisedAddresses().length, 0)
+  r1.attach({ on() {} })
+  const r2 = await startBridgeNetwork({ ...cfg2 }, { state, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, enumerate: () => { throw new Error("probe exploded") }, logger: () => {} })
+  assert.equal(r2.getState(), null)
+  r2.attach({ on() {} })
+  r2.dispose()
+
+  // 4) 真实掩码来源判断
+  assert.equal(isLocalSource("192.168.1.23", [{ address: "192.168.1.82", prefixLength: 24 }]), true)
+  assert.equal(isLocalSource("10.1.2.3", [{ address: "10.1.0.1", prefixLength: 16 }]), true)
+  assert.equal(isLocalSource("10.2.2.3", [{ address: "10.1.0.1", prefixLength: 16 }]), false)
+  assert.equal(isLocalSource("172.16.5.4", [{ address: "172.16.4.1", prefixLength: 22 }]), true)
+  assert.equal(isLocalSource("172.16.8.1", [{ address: "172.16.4.1", prefixLength: 22 }]), false)
+  assert.deepEqual(listActiveInterfaces({ eth: [{ family: "IPv4", address: "10.1.0.1", cidr: "10.1.0.1/16", internal: false }] }), [{ address: "10.1.0.1", prefixLength: 16 }])
+
+  // 5) 最近成功地址最新在前，不被数值排序打乱
+  const histState = { schema: 1, updatedAt: "", currentAddresses: ["192.168.1.82"], lastSuccessfulAddresses: ["192.168.1.45"], certificate: null }
+  const rt3 = await startBridgeNetwork({ port: 17891, discoveryPort: 17913 }, { state: histState, stateFile, tlsDir, rootCert: isoRoot, rootKey: isoKey, openssl: BIN, enumerate: () => ["192.168.1.82"], logger: () => {} })
+  let secureHandler
+  rt3.attach({ on(ev, fn) { if (ev === "secureConnection") secureHandler = fn }, setSecureContext() {} })
+  secureHandler({ localAddress: "192.168.1.82" })
+  assert.deepEqual(rt3.getState().lastSuccessfulAddresses, ["192.168.1.82", "192.168.1.45"])
+  secureHandler({ localAddress: "192.168.1.45" })
+  assert.deepEqual(rt3.getState().lastSuccessfulAddresses, ["192.168.1.45", "192.168.1.82"])
+  rt3.dispose()
 })

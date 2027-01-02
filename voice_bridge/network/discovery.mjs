@@ -21,7 +21,7 @@ export function buildResponse(requestId, addresses, bridgePort) {
   return buf.length <= RESPONSE_MAX && clean.length > 0 ? buf : null
 }
 export function startDiscovery(options = {}) {
-  const { port = 17892, getAddresses = () => [], getBridgePort = () => 17891, allowLoopback = false, logger = () => {}, socketFactory = null } = options
+  const { port = 17892, getAddresses = () => [], getSources = null, getBridgePort = () => 17891, allowLoopback = false, logger = () => {}, socketFactory = null } = options
   const stats = { requests: 0, accepted: 0, rejected: 0, reasons: {} }
   const socket = socketFactory ? socketFactory() : dgram.createSocket({ type: "udp4", reuseAddr: true })
   const reject = (reason) => { stats.rejected += 1; stats.reasons[reason] = (stats.reasons[reason] || 0) + 1; logger({ event: "discovery_reject", reason }) }
@@ -31,7 +31,7 @@ export function startDiscovery(options = {}) {
     if (!parsed.ok) return reject(parsed.reason)
     const advertised = (getAddresses() || []).slice(0, 8)
     if (!advertised.length) return reject("cert_not_ready")
-    if (!isLocalSource(rinfo.address, advertised, allowLoopback)) return reject("source_not_local")
+    if (!isLocalSource(rinfo.address, getSources ? getSources() : advertised, allowLoopback)) return reject("source_not_local")
     const reply = buildResponse(parsed.requestId, advertised, getBridgePort())
     if (!reply) return reject("reply_invalid")
     try { socket.send(reply, rinfo.port, rinfo.address); stats.accepted += 1; logger({ event: "discovery_accept", addressCount: advertised.length }) } catch { reject("send_failed") }

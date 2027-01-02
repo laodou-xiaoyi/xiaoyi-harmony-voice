@@ -95,9 +95,9 @@ export function activateLeaf(tlsDir, rootCertPath, keyPath, issued, previousMeta
   if (!issued || !issued.info) return { ok: false, reason: "invalid issued object" }
   const validation = validateLeaf(issued.chain, rootPem, keyPem, issued.info.ipAddresses, pin)
   if (!validation.ok) return { ok: false, reason: validation.reason }
-  if (previousMeta && previousMeta.chainPath) { try { fs.copyFileSync(path.join(tlsDir, path.basename(previousMeta.chainPath)), prevPath) } catch {} }
+  if (fs.existsSync(chainPath)) fs.copyFileSync(chainPath, prevPath)
   writeAtomic(chainPath, issued.chain)
-  const meta = { serial: issued.serial, notBefore: issued.info.notBefore, notAfter: issued.info.notAfter, ipAddresses: issued.info.ipAddresses, spkiSha256: issued.info.spkiSha256, chainPath: "bridge-leaf-chain.pem" }
+  const meta = { serial: issued.serial, notBefore: issued.info.notBefore, notAfter: issued.info.notAfter, ipAddresses: issued.info.ipAddresses, spkiSha256: issued.info.spkiSha256 }
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n")
   return { ok: true, chain: issued.chain, key: keyPem, meta, info: validation.info }
 }

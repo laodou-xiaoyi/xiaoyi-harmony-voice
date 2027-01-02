@@ -1,4 +1,4 @@
-// 内部网络控制平面：活动局域网 IPv4 枚举、过滤与网段判断。
+// 内部网络控制平面：活动局域网 IPv4 枚举、过滤与真实网段判断。
 import os from "node:os"
 const EXCLUDE_IFACE = /(vethernet|wsl|hyper-v|vmware|virtualbox|docker|tailscale|zerotier|loopback|bluetooth|virtual|tap|tun|pcap)/i
 export const DISCOVERY_PROTOCOL = "xiaoyi.voice.discovery"
@@ -20,21 +20,43 @@ export function sortIps(list) {
     return 0
   })
 }
-export function listActiveAddresses(ifaces = os.networkInterfaces()) {
+export function prefixFromNetmask(mask) {
+  if (typeof mask !== "string") return 24
+  const parts = mask.split(".").map(Number)
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return 24
+  let bits = 0
+  for (const p of parts) {
+    if (p === 255) bits += 8
+    else { for (let b = 7; b >= 0; b--) if (p & (1 << b)) bits++; break }
+  }
+  return bits >= 0 && bits <= 32 ? bits : 24
+}
+export function listActiveInterfaces(ifaces = os.networkInterfaces()) {
   const out = []
   for (const [name, entries] of Object.entries(ifaces || {})) {
     if (EXCLUDE_IFACE.test(name)) continue
-    for (const e of entries || []) if (e.family === "IPv4" && !e.internal && isRfc1918(e.address)) out.push(e.address)
+    for (const e of entries || []) {
+      if (e.family !== "IPv4" || e.internal || !isRfc1918(e.address)) continue
+      const cidr = typeof e.cidr === "string" ? e.cidr.split("/")[1] : null
+      const prefixLength = cidr && /^\d+$/.test(cidr) ? Number(cidr) : prefixFromNetmask(e.netmask)
+      out.push({ address: e.address, prefixLength: prefixLength >= 0 && prefixLength <= 32 ? prefixLength : 24 })
+    }
   }
-  return sortIps(out)
+  return out
+}
+export function listActiveAddresses(ifaces = os.networkInterfaces()) {
+  return sortIps(listActiveInterfaces(ifaces).map((i) => i.address))
 }
 export function samePrivateSubnet(a, b, prefixLen = 24) {
-  if (!isRfc1918(a) || !isRfc1918(b)) return false
-  const mask = prefixLen === 24 ? 0xffffff00 : 0xffffffff
+  if (!isRfc1918(a) || !isRfc1918(b) || prefixLen < 1 || prefixLen > 32) return false
+  const mask = prefixLen === 32 ? 0xffffffff : (0xffffffff << (32 - prefixLen)) >>> 0
   const toInt = (ip) => ip.split(".").reduce((n, p) => ((n << 8) | Number(p)) >>> 0, 0)
   return (toInt(a) & mask) === (toInt(b) & mask)
 }
-export function isLocalSource(sourceIp, addresses, allowLoopback = false) {
+export function isLocalSource(sourceIp, sources, allowLoopback = false) {
   if (allowLoopback && (sourceIp === "127.0.0.1" || sourceIp === "::1")) return true
-  return (addresses || []).some((ip) => samePrivateSubnet(sourceIp, ip, 24))
+  return (sources || []).some((s) => {
+    const entry = typeof s === "string" ? { address: s, prefixLength: 24 } : s
+    return samePrivateSubnet(sourceIp, entry.address, entry.prefixLength)
+  })
 }
